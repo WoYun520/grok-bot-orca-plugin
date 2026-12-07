@@ -461,11 +461,17 @@ export function registerWorkerHandlers(
             orca.panels.post('sdk.botRunning', { botId, isRunning: running })
             continue
           }
+          if (event.type === 'turn.failed') {
+            orca.panels.post('sdk.botRunning', { botId, isRunning: false })
+            continue
+          }
           if (event.type === 'message' || event.type === 'entry' || event.type === 'message.deleted') {
             if (event.data.replay) continue
             try {
               const receipts = await syncAndPushSdkHistory(client, botId, sessionId)
               if (event.type === 'message') {
+                // Clear thinking indicator once a reply lands; any subsequent multi-step tool run will emit a fresh agent.state(true)
+                orca.panels.post('sdk.botRunning', { botId, isRunning: false })
                 const entryId = event.data.entryId || event.id
                 if (entryId && !notifiedEntryIds.has(entryId) && (await getNotifyEnabled())) {
                   notifiedEntryIds.add(entryId)
@@ -492,6 +498,9 @@ export function registerWorkerHandlers(
       } finally {
         if (activeWatchControllers.get(key) === controller) {
           activeWatchControllers.delete(key)
+        }
+        if (!isShuttingDown) {
+          orca.panels.post('sdk.botRunning', { botId, isRunning: false })
         }
       }
     })()
@@ -903,10 +912,19 @@ export function registerWorkerHandlers(
           limit: maxItems,
         }
         if (beforeSeq) query.beforeSeq = beforeSeq
-        const tr = await sdkClient.listTranscript(query)
+        const [tr, statusOut] = await Promise.all([
+          sdkClient.listTranscript(query),
+          !beforeSeq ? sdkClient.listAgentStatuses([botId]).catch(() => null) : Promise.resolve(null),
+        ])
         const botName = botNameById.get(botId) || botId
         const { receipts, lastUpdatedSeq, oldestSeq } = transcriptToReceipts(tr.entries, botId, botName)
         if (!beforeSeq) {
+          if (statusOut && Array.isArray(statusOut.statuses)) {
+            const st = statusOut.statuses.find((s: any) => String(s?.agentId || '') === botId)
+            if (st) {
+              orca.panels.post('sdk.botRunning', { botId, isRunning: Boolean(st.isRunning) })
+            }
+          }
           ensureSdkWatch(sdkClient, botId, sid, {
             generation: tr.generation,
             afterUpdatedSeq: lastUpdatedSeq,

@@ -1851,6 +1851,10 @@
         }
       }
 
+      function normMatchText(s) {
+        return String(s || '').trim().replace(/\s+/g, ' ');
+      }
+
       function applySdkHistory(botId, incoming, scrollToBottom) {
         const existing = state.receiptsByBot.get(botId) || [];
         // Preserve older cloud pages loaded via "加载更早记录" when a fresh tail sync arrives
@@ -1862,16 +1866,18 @@
         // Keep any local pending optimistic sends that haven't shown up in cloud transcript yet
         const pendingOptimistic = existing.filter((item) => {
           if (!state.pendingIds.has(item.id)) return false;
-          const matchedInCloud = incoming.some(
-            (c) => c.id === item.id || (c.text && item.text && c.text === item.text && Math.abs(c.createdAt - item.createdAt) < 120000)
+          const normItem = normMatchText(item.text);
+          const match = incoming.find(
+            (c) =>
+              c.id === item.id ||
+              (normItem && normMatchText(c.text) === normItem && Math.abs(c.createdAt - item.createdAt) < 300000) ||
+              (c.replies && c.replies.length > 0 && c.createdAt >= item.createdAt - 15000 && (!normItem || normMatchText(c.text) === normItem))
           );
-          if (matchedInCloud) {
-            const match = incoming.find(
-              (c) => c.id === item.id || (c.text && item.text && c.text === item.text && Math.abs(c.createdAt - item.createdAt) < 120000)
-            );
-            if (match && match.replies && match.replies.length > 0) {
+          if (match) {
+            if (match.replies && match.replies.length > 0) {
               state.pendingIds.delete(item.id);
               state.timedOutIds.delete(item.id);
+              state.runningByBot.set(botId, false);
             }
             return false;
           }
@@ -1885,10 +1891,11 @@
         for (const run of state.multiRuns) {
           for (const item of run.items) {
             if (item.botId !== botId || !item.receipt) continue;
+            const normRec = normMatchText(item.receipt.text);
             const match = incoming.find(
               (c) =>
                 c.id === item.receipt.id ||
-                (c.text && item.receipt.text && c.text === item.receipt.text && Math.abs(c.createdAt - item.receipt.createdAt) < 120000)
+                (normRec && normMatchText(c.text) === normRec && Math.abs(c.createdAt - item.receipt.createdAt) < 300000)
             );
             if (match) {
               item.receipt = match;
@@ -2230,7 +2237,13 @@
         const prev = state.receiptsByBot.get(botId) || [];
         const prevReplyCount = prev.reduce((sum, r) => sum + (r.replies ? r.replies.length : 0), 0);
         const nextReplyCount = incoming.reduce((sum, r) => sum + (r.replies ? r.replies.length : 0), 0);
+        if (nextReplyCount > prevReplyCount) {
+          state.runningByBot.set(botId, false);
+        }
         applySdkHistory(botId, incoming, true);
+        if (nextReplyCount > prevReplyCount) {
+          renderBotLists();
+        }
         if (botId !== state.selectedBotId && nextReplyCount > prevReplyCount) {
           state.unreadByBot.set(botId, (state.unreadByBot.get(botId) || 0) + (nextReplyCount - prevReplyCount));
           renderHeader();

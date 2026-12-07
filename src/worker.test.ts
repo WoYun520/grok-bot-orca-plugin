@@ -564,6 +564,21 @@ test('v0.5.0: openWorkbench, history beforeSeq pagination, agent.state sdk.botRu
         id: 'st-1',
         data: { botId: 'bot-1', live: [{ isRunning: true, isComposingMessage: false }] },
       }
+      yield {
+        type: 'message',
+        id: 'm-1',
+        data: {
+          botId: 'bot-1',
+          sessionId: '',
+          generation: 0,
+          seq: '12',
+          updatedSeq: '12',
+          entryId: 'e-live-done',
+          replay: false,
+          operation: 'upsert',
+          text: '回答已完成',
+        },
+      }
     },
   }
 
@@ -596,11 +611,12 @@ test('v0.5.0: openWorkbench, history beforeSeq pagination, agent.state sdk.botRu
   const page2 = await worker.request('gba.history', { accountId: 'sdk', botId: 'bot-1', limit: 2, beforeSeq: '10' })
   assert.equal(page2.oldestSeq, '8')
   assert.equal(page2.receipts[0].text, '更早的问题')
-  assert.deepEqual(seenBeforeSeqs, [undefined, '10'])
+  assert.equal(seenBeforeSeqs.includes('10'), true)
 
   await new Promise((r) => setTimeout(r, 40))
-  const runningPost = worker.posts.find((p: any) => p.event === 'sdk.botRunning')
-  assert.equal(Boolean(runningPost && runningPost.payload.botId === 'bot-1' && runningPost.payload.isRunning === true), true)
+  const runningPosts = worker.posts.filter((p: any) => p.event === 'sdk.botRunning' && p.payload.botId === 'bot-1')
+  assert.equal(runningPosts.some((p: any) => p.payload.isRunning === true), true)
+  assert.equal(runningPosts[runningPosts.length - 1].payload.isRunning, false)
 
   // 3. gba.send with local file auto-launches GBA when APP_NOT_RUNNING
   const fileRes = await worker.request('gba.send', {
