@@ -1,0 +1,91 @@
+{
+  "manifestVersion": 2,
+  "id": "grok-bot-direct",
+  "name": "Grok Bot",
+  "version": "0.5.0",
+  "description": "Dual-engine (grok-bot-sdk direct + GBA fallback) sidebar panel, full-width workbench tab, full cloud history, real-time SSE replies, one-click Orca dispatch, and built-in MCP server.",
+  "author": {
+    "name": "WoYun520",
+    "url": "https://github.com/WoYun520"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/WoYun520/grok-bot-orca-plugin",
+  "homepage": "https://github.com/WoYun520/grok-bot-orca-plugin",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "grok-bot-chat",
+        "title": "Grok Bot",
+        "icon": "bot",
+        "entry": "src/panel.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "grok-bot-workbench",
+        "title": "Grok Bot 工作台",
+        "extensions": [".grokchat"],
+        "entry": "src/panel.html",
+        "priority": "default"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "new-grokchat",
+        "title": "Grok Bot 工作台",
+        "extension": ".grokchat",
+        "template": "templates/default.grokchat"
+      }
+    ],
+    "commands": [
+      {
+        "id": "grok-bot.openPanel",
+        "title": "打开 Grok Bot 面板",
+        "when": "global"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "grok-bot.openPanel",
+        "key": "Mod+Shift+G",
+        "when": "global"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "grok-bot-status",
+        "text": "Grok Bot",
+        "icon": "bot",
+        "tone": "neutral",
+        "tooltip": "打开 Grok Bot 面板 (Cmd+Shift+G)",
+        "command": "grok-bot.openPanel"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "grok-bot",
+        "command": "node",
+        "args": [
+          "-e",
+          "Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{const j=JSON.parse(fs.readFileSync(path.join(h,'.config','orca-grok-bot-sdk','mcp-entry.json'),'utf8'));if(j&&j.path)c.push(j.path)}catch{}const dirs=[path.join(h,'Library','Application Support','orca','plugins'),path.join(h,'.config','orca','plugins'),path.join(h,'.orca','plugins'),process.env.APPDATA?path.join(process.env.APPDATA,'orca','plugins'):''].filter(Boolean);for(const d of dirs){try{for(const n of fs.readdirSync(d)){if(n.endsWith('.grok-bot-direct'))c.push(path.join(d,n,'src','mcp-server.mjs'))}}catch{}}const f=c.find(p=>p&&fs.existsSync(p));if(!f){console.error('grok-bot MCP server not found');process.exit(1)}const m=await import(url.pathToFileURL(f).href);m.startStdioServer()})"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "terminal:send" },
+    { "kind": "agent:launch" },
+    { "kind": "notifications:show" }
+  ]
+}

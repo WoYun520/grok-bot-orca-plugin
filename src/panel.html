@@ -1,0 +1,2895 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Grok Bot</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--orca-background, #111214);
+      color: var(--orca-foreground, #ededef);
+      font-family: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      display: flex;
+      height: 100%;
+      width: 100%;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Wide Workbench Sidebar (>= 640px) */
+    .rail {
+      display: none;
+      width: 244px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--orca-border, rgba(255,255,255,0.08));
+      background: var(--orca-card, var(--orca-background));
+      flex-direction: column;
+      height: 100%;
+    }
+    .rail-head {
+      padding: 10px 10px 8px;
+      border-bottom: 1px solid var(--orca-border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rail-brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .rail-title {
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .rail-count {
+      font-size: 11px;
+      color: var(--orca-muted-foreground);
+      font-weight: 500;
+    }
+
+    .main-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      position: relative;
+    }
+    .main-col.drag-over::after {
+      content: '松开即可作为附件发送给云端 Grok Bot';
+      position: absolute;
+      inset: 8px;
+      border-radius: 10px;
+      border: 2px dashed var(--orca-primary, #3b82f6);
+      background: rgba(59, 130, 246, 0.12);
+      color: var(--orca-foreground);
+      font-weight: 600;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      pointer-events: none;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--orca-border, rgba(255,255,255,0.08));
+      background: var(--orca-background);
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    @media (max-width: 340px) {
+      .header .tag-role { display: none !important; }
+    }
+
+    @media (min-width: 640px) {
+      .rail { display: flex; }
+      .header { padding: 8px 14px; gap: 6px; }
+      .bot-picker-btn { pointer-events: none; border-color: transparent; background: transparent; padding-left: 0; }
+      .bot-picker-btn .chevron { display: none; }
+      #expandWideBtn { display: none; }
+      .drawer { display: none !important; }
+      .messages { padding: 16px 22px 20px; }
+      .composer { padding: 10px 22px 14px; }
+      .persona-bar { padding: 7px 22px; }
+    }
+
+    .status-pop {
+      position: absolute;
+      top: 44px;
+      right: 10px;
+      width: 248px;
+      padding: 10px;
+      border-radius: 9px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-popover, var(--orca-card));
+      box-shadow: 0 8px 24px rgba(0,0,0,0.18);
+      z-index: 45;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .status-pop.open { display: flex; }
+    .status-pop-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--orca-muted-foreground);
+    }
+    .status-pop-row strong { color: var(--orca-foreground); }
+
+    .running-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--orca-primary, #3b82f6);
+      animation: pulse 1.2s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+
+    .load-more-wrap {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 4px;
+    }
+
+    .quick-dispatch-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .quick-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-background);
+      color: var(--orca-foreground);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .quick-chip:hover {
+      background: var(--orca-primary);
+      color: var(--orca-primary-foreground);
+      border-color: var(--orca-primary);
+    }
+    .quick-chip:disabled { opacity: 0.45; cursor: default; }
+    .adv-toggle {
+      align-self: flex-start;
+      border: none;
+      background: transparent;
+      color: var(--orca-muted-foreground);
+      font-size: 11px;
+      cursor: pointer;
+      padding: 2px 0;
+    }
+    .adv-toggle:hover { color: var(--orca-foreground); }
+
+    .bot-picker-btn {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 7px;
+      border-radius: calc(var(--orca-radius, 8px) - 2px);
+      border: 1px solid var(--orca-border, rgba(255,255,255,0.1));
+      background: var(--orca-card, rgba(255,255,255,0.03));
+      color: var(--orca-foreground);
+      cursor: pointer;
+      text-align: left;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .bot-picker-btn:hover { background: var(--orca-accent, rgba(255,255,255,0.07)); }
+
+    .avatar-dot {
+      width: 19px;
+      height: 19px;
+      border-radius: 5px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: #fff;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.35);
+    }
+
+    .bot-title-wrap {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .bot-title {
+      font-weight: 600;
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tag {
+      font-size: 10px;
+      font-weight: 500;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--orca-muted, rgba(255,255,255,0.08));
+      color: var(--orca-muted-foreground, #999);
+      flex-shrink: 0;
+    }
+    .tag-unread {
+      background: var(--orca-primary, #3b82f6);
+      color: var(--orca-primary-foreground, #fff);
+    }
+    .chevron { opacity: 0.6; font-size: 11px; flex-shrink: 0; }
+
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: calc(var(--orca-radius, 8px) - 2px);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--orca-muted-foreground, #999);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 12.5px;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .icon-btn:hover { background: var(--orca-accent, rgba(255,255,255,0.08)); color: var(--orca-foreground); }
+    .icon-btn.muted { opacity: 0.45; }
+    .icon-btn:disabled { opacity: 0.35; cursor: default; }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #22c55e;
+      flex-shrink: 0;
+    }
+    .status-dot.offline { background: #ef4444; }
+    .status-dot.loading { background: #eab308; }
+
+    /* Narrow Drawer Overlay */
+    .drawer {
+      position: absolute;
+      top: 43px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: var(--orca-popover, var(--orca-background, #111214));
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+    }
+    .drawer.open { display: flex; }
+
+    .drawer-search-wrap {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--orca-border);
+    }
+    .search-input {
+      width: 100%;
+      padding: 6px 9px;
+      border-radius: calc(var(--orca-radius, 8px) - 2px);
+      border: 1px solid var(--orca-input, var(--orca-border));
+      background: var(--orca-background);
+      color: var(--orca-foreground);
+      font-family: inherit;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--orca-ring, var(--orca-primary)); }
+
+    .bot-list { flex: 1; overflow-y: auto; padding: 6px; }
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--orca-muted-foreground);
+      padding: 6px 8px 4px;
+      letter-spacing: 0.02em;
+    }
+    .bot-row {
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: calc(var(--orca-radius, 8px) - 2px);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--orca-foreground);
+      cursor: pointer;
+      text-align: left;
+      margin-bottom: 2px;
+      transition: background 100ms ease;
+    }
+    .bot-row:hover { background: var(--orca-accent); }
+    .bot-row.active { background: var(--orca-accent); border-color: var(--orca-border); }
+    .bot-row-body { flex: 1; min-width: 0; }
+    .bot-row-top { display: flex; align-items: center; gap: 6px; }
+    .bot-row-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bot-row-desc {
+      font-size: 11px;
+      color: var(--orca-muted-foreground);
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      margin-top: 1px;
+    }
+
+    /* Persona bar */
+    .persona-bar {
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--orca-border);
+      background: var(--orca-muted, rgba(255,255,255,0.03));
+      color: var(--orca-muted-foreground);
+      font-size: 11.5px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .persona-bar.clamped { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .persona-bar.hidden { display: none; }
+
+    /* Messages */
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .empty-state {
+      margin: auto;
+      max-width: 320px;
+      text-align: center;
+      padding: 22px 16px;
+      border-radius: var(--orca-radius, 8px);
+      border: 1px solid var(--orca-border);
+      background: var(--orca-card);
+    }
+    .empty-state h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    .empty-state p { font-size: 12px; color: var(--orca-muted-foreground); margin-bottom: 12px; }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: calc(var(--orca-radius, 8px) - 2px);
+      border: none;
+      background: var(--orca-primary, #3b82f6);
+      color: var(--orca-primary-foreground, #fff);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:hover { opacity: 0.92; }
+    .btn-primary:disabled { opacity: 0.45; cursor: default; }
+
+    .btn-subtle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-secondary, transparent);
+      color: var(--orca-foreground);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .btn-subtle:hover { background: var(--orca-accent); }
+    .btn-subtle.active { border-color: var(--orca-primary); background: var(--orca-accent); }
+
+    .turn {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 860px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .msg-user-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+    }
+    .msg-user {
+      max-width: 88%;
+      padding: 7px 11px;
+      border-radius: 10px 10px 3px 10px;
+      background: var(--orca-primary, #2563eb);
+      color: var(--orca-primary-foreground, #fff);
+      font-size: 12.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg-meta {
+      font-size: 10.5px;
+      color: var(--orca-muted-foreground);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .msg-bot-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+    }
+    .msg-bot {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 4px 10px 10px 10px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-card);
+      color: var(--orca-card-foreground, var(--orca-foreground));
+      font-size: 12.5px;
+      word-break: break-word;
+    }
+    .msg-bot p { margin: 0 0 6px; }
+    .msg-bot p:last-child { margin-bottom: 0; }
+    .msg-bot ul, .msg-bot ol { margin: 4px 0 6px 18px; }
+    .msg-bot li { margin-bottom: 2px; }
+    .msg-bot pre {
+      margin: 6px 0;
+      padding: 8px;
+      border-radius: 6px;
+      background: var(--orca-muted);
+      overflow-x: auto;
+      font-family: var(--orca-font-mono, ui-monospace, monospace);
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .msg-bot code {
+      font-family: var(--orca-font-mono, ui-monospace, monospace);
+      font-size: 11.5px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--orca-muted);
+    }
+    .msg-bot pre code { padding: 0; background: transparent; }
+    .msg-bot a { color: var(--orca-primary, #60a5fa); text-decoration: underline; cursor: pointer; }
+
+    .bot-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Multi-Bot Compare Card */
+    .compare-card {
+      border: 1px solid var(--orca-border);
+      border-radius: 10px;
+      background: var(--orca-muted, rgba(255,255,255,0.02));
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .compare-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--orca-muted-foreground);
+    }
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+    }
+    .compare-cell {
+      border: 1px solid var(--orca-border);
+      border-radius: 8px;
+      background: var(--orca-card);
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .compare-cell-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .compare-cell-body {
+      font-size: 12px;
+      word-break: break-word;
+      flex: 1;
+    }
+
+    /* Inline Orca Task Dispatch Box */
+    .dispatch-box {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-popover, var(--orca-card));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .dispatch-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 600;
+      font-size: 12px;
+    }
+    .dispatch-prompt {
+      width: 100%;
+      min-height: 58px;
+      max-height: 140px;
+      resize: vertical;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--orca-input, var(--orca-border));
+      background: var(--orca-background);
+      color: var(--orca-foreground);
+      font-family: inherit;
+      font-size: 11.5px;
+      line-height: 1.45;
+      outline: none;
+    }
+    .dispatch-section { display: flex; flex-direction: column; gap: 5px; }
+    .dispatch-label { font-size: 11px; color: var(--orca-muted-foreground); font-weight: 600; }
+    .dispatch-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .dispatch-select {
+      flex: 1;
+      min-width: 120px;
+      padding: 5px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--orca-input, var(--orca-border));
+      background: var(--orca-background);
+      color: var(--orca-foreground);
+      font-family: inherit;
+      font-size: 11.5px;
+    }
+
+    .pending-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px dashed var(--orca-border);
+      color: var(--orca-muted-foreground);
+      font-size: 12px;
+    }
+    .pulse {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--orca-primary, #3b82f6);
+      animation: pulse 1.2s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.3; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.1); }
+    }
+
+    .warn-box {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--orca-destructive, #ef4444);
+      background: rgba(239, 68, 68, 0.08);
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Composer */
+    .composer {
+      border-top: 1px solid var(--orca-border);
+      padding: 8px 10px 10px;
+      background: var(--orca-background);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .composer-inner {
+      max-width: 860px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Quick presets & multi-bot bar */
+    .strip-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+    .strip-bar.hidden { display: none; }
+    .preset-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-card);
+      color: var(--orca-foreground);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .preset-pill:hover { background: var(--orca-accent); }
+    .preset-pill.selected {
+      background: var(--orca-primary);
+      color: var(--orca-primary-foreground);
+      border-color: var(--orca-primary);
+    }
+    .preset-del {
+      border: none;
+      background: transparent;
+      color: var(--orca-muted-foreground);
+      cursor: pointer;
+      font-size: 11px;
+      padding: 0 1px;
+      line-height: 1;
+    }
+    .preset-editor {
+      display: none;
+      gap: 5px;
+      flex-wrap: wrap;
+      padding: 6px;
+      border-radius: 6px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-card);
+    }
+    .preset-editor.open { display: flex; }
+
+    .attachments { display: flex; flex-wrap: wrap; gap: 4px; }
+    .attachments:empty { display: none; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--orca-muted);
+      font-size: 11px;
+      max-width: 100%;
+    }
+    .chip span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 180px;
+    }
+    .chip button {
+      border: none;
+      background: transparent;
+      color: var(--orca-muted-foreground);
+      cursor: pointer;
+      font-size: 12px;
+      line-height: 1;
+    }
+
+    .attach-row { display: none; gap: 6px; }
+    .attach-row.open { display: flex; }
+    .attach-input {
+      flex: 1;
+      min-width: 0;
+      padding: 4px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--orca-input, var(--orca-border));
+      background: var(--orca-card);
+      color: var(--orca-foreground);
+      font-size: 11.5px;
+      font-family: var(--orca-font-mono, monospace);
+      outline: none;
+    }
+
+    /* Beginner-friendly Context Picker Popover */
+    .ctx-picker {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+      border-radius: 9px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-popover, var(--orca-card));
+      max-height: 290px;
+      overflow-y: auto;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.14);
+    }
+    .ctx-picker.open { display: flex; }
+    .ctx-picker-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .ctx-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ctx-group-title {
+      font-size: 11px;
+      color: var(--orca-muted-foreground);
+      font-weight: 600;
+    }
+    .ctx-card {
+      width: 100%;
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--orca-border);
+      background: var(--orca-background);
+      color: var(--orca-foreground);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: background 100ms ease, border-color 100ms ease;
+    }
+    .ctx-card:hover {
+      background: var(--orca-accent);
+      border-color: var(--orca-primary);
+    }
+    .ctx-card-title {
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .ctx-card-sub {
+      font-size: 11px;
+      color: var(--orca-muted-foreground);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ctx-file-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .ctx-tip {
+      font-size: 11px;
+      color: var(--orca-muted-foreground);
+    }
+
+    .input-box {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--orca-input, var(--orca-border));
+      border-radius: var(--orca-radius, 8px);
+      background: var(--orca-card);
+      padding: 6px 8px;
+      transition: border-color 120ms ease;
+    }
+    .input-box:focus-within { border-color: var(--orca-ring, var(--orca-primary)); }
+
+    .composer-textarea {
+      width: 100%;
+      min-height: 44px;
+      max-height: 160px;
+      resize: none;
+      border: none;
+      background: transparent;
+      color: var(--orca-foreground);
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.45;
+      outline: none;
+    }
+
+    .composer-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 4px;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .composer-left { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .mode-pill {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--orca-border);
+      background: transparent;
+      color: var(--orca-muted-foreground);
+      cursor: pointer;
+    }
+    .mode-pill:hover { background: var(--orca-accent); color: var(--orca-foreground); }
+    .mode-pill.active {
+      background: var(--orca-primary);
+      color: var(--orca-primary-foreground);
+      border-color: var(--orca-primary);
+    }
+
+    .toast {
+      position: absolute;
+      bottom: 92px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 5px 10px;
+      border-radius: 6px;
+      background: var(--orca-popover, #222);
+      border: 1px solid var(--orca-border);
+      color: var(--orca-foreground);
+      font-size: 11.5px;
+      z-index: 40;
+      display: none;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+      white-space: nowrap;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Wide-mode persistent bot rail (>= 640px) -->
+    <aside class="rail">
+      <div class="rail-head">
+        <div class="rail-brand">
+          <span class="rail-title">
+            <span id="railStatusDot" class="status-dot loading"></span>
+            Grok Bot
+          </span>
+          <span id="railCount" class="rail-count" style="cursor:pointer;" title="点击查看连接状态或重新授权 SDK">…</span>
+        </div>
+        <input id="railSearch" class="search-input" type="search" placeholder="搜索 37 个云端 Bot…" />
+      </div>
+      <div id="railList" class="bot-list"></div>
+    </aside>
+
+    <!-- Main chat column -->
+    <div id="mainCol" class="main-col">
+      <header class="header">
+        <button id="botPickerBtn" class="bot-picker-btn" type="button" title="切换云端 Grok Bot">
+          <span id="activeAvatar" class="avatar-dot" style="background:#6366F1">G</span>
+          <span class="bot-title-wrap">
+            <span id="activeBotName" class="bot-title">连接中…</span>
+            <span id="activeBotTag" class="tag tag-role" style="display:none">置顶</span>
+            <span id="unreadTotalTag" class="tag tag-unread" style="display:none">0</span>
+          </span>
+          <span class="chevron">▾</span>
+        </button>
+        <button id="statusBtn" class="icon-btn" type="button" title="连接状态（点击管理 SDK / GBA）"><span id="statusDot" class="status-dot loading"></span></button>
+        <button id="expandWideBtn" class="icon-btn" type="button" title="在主区域大屏打开双栏工作台">⤢</button>
+        <button id="notifyBtn" class="icon-btn" type="button" title="云端回复系统通知：已开启">🔔</button>
+        <button id="refreshBtn" class="icon-btn" type="button" title="刷新列表与记录">↻</button>
+        <button id="openGbaBtn" class="icon-btn" type="button" title="打开 Grok Bot Anywhere">↗</button>
+      </header>
+
+      <div id="statusPop" class="status-pop"></div>
+
+      <div id="drawer" class="drawer">
+        <div class="drawer-search-wrap">
+          <input id="botSearch" class="search-input" type="search" placeholder="搜索云端 Grok Bot…" />
+        </div>
+        <div id="drawerList" class="bot-list"></div>
+      </div>
+
+      <div id="personaBar" class="persona-bar clamped hidden" title="点击展开/收起 Bot 简介"></div>
+
+      <main id="messages" class="messages"></main>
+
+      <div id="toast" class="toast"></div>
+
+      <footer class="composer">
+        <div class="composer-inner">
+          <!-- Multi-bot compare target selector -->
+          <div id="multiBar" class="strip-bar hidden"></div>
+
+          <!-- Per-bot quick prompt presets -->
+          <div id="presetsBar" class="strip-bar hidden"></div>
+          <div id="presetEditor" class="preset-editor">
+            <input id="presetLabelInput" class="attach-input" style="flex:0 0 96px;font-family:inherit;" type="text" placeholder="按钮名" />
+            <input id="presetPrefixInput" class="attach-input" style="font-family:inherit;" type="text" placeholder="点击后填入的前缀内容…" />
+            <button id="presetSaveBtn" class="btn-primary" type="button" style="padding:3px 9px;font-size:11px;">保存</button>
+            <button id="presetCancelBtn" class="btn-subtle" type="button">取消</button>
+          </div>
+
+          <!-- Beginner-friendly context & file picker -->
+          <div id="ctxPicker" class="ctx-picker"></div>
+
+          <div id="attachments" class="attachments"></div>
+          <div class="input-box">
+            <textarea id="composerInput" class="composer-textarea" placeholder="直接提问就好（Enter 发送，支持粘贴截图或拖入文件）"></textarea>
+            <div class="composer-footer">
+              <div class="composer-left">
+                <button id="ctxBtn" class="mode-pill" type="button" title="带上刚聊过的 Bot 内容、当前项目或本地文件（不弄脏输入框）">📎 带资料</button>
+                <button id="multiToggleBtn" class="mode-pill" type="button" title="同时发给多个云端 Bot 并对比回复">多发</button>
+                <button id="modeToggleBtn" class="mode-pill" type="button" title="切换直发或仅存草稿">直发</button>
+              </div>
+              <button id="sendBtn" class="btn-primary" type="button">发送</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const state = {
+        connected: false,
+        engine: 'none', // 'sdk' | 'gba' | 'none'
+        gbaConnected: false,
+        loading: true,
+        error: '',
+        bots: [],
+        selectedBotId: null,
+        receiptsByBot: new Map(),
+        multiRuns: [], // { id, createdAt, text, items: [{ botId, botName, receiptId, receipt, error }] }
+        pendingIds: new Set(),
+        timedOutIds: new Set(),
+        unreadByBot: new Map(),
+        presetsByBot: {},
+        notifyOnReply: true,
+        multiMode: false,
+        multiBotIds: new Set(),
+        composeMode: false,
+        files: [],
+        contextItems: [], // { id, label, inlineText, attachmentPath }
+        ctxPickerOpen: false,
+        ctxPickerLoading: false,
+        ctxPickerData: null,
+        ctxFileQuery: '',
+        drawerOpen: false,
+        searchQuery: '',
+        sending: false,
+        dispatchKey: null,
+        dispatchTargets: null,
+        dispatchLoading: false,
+        dispatchDraft: '',
+        dispatchBusy: false,
+        dispatchAdvancedOpen: false,
+        statusPopOpen: false,
+        runningByBot: new Map(), // botId -> boolean
+        paginationByBot: new Map(), // botId -> { oldestSeq, hasMore, loadingMore }
+        lastAutoSyncAt: 0,
+      };
+
+      const el = {
+        mainCol: document.getElementById('mainCol'),
+        railStatusDot: document.getElementById('railStatusDot'),
+        railCount: document.getElementById('railCount'),
+        railSearch: document.getElementById('railSearch'),
+        railList: document.getElementById('railList'),
+        botPickerBtn: document.getElementById('botPickerBtn'),
+        activeAvatar: document.getElementById('activeAvatar'),
+        activeBotName: document.getElementById('activeBotName'),
+        activeBotTag: document.getElementById('activeBotTag'),
+        unreadTotalTag: document.getElementById('unreadTotalTag'),
+        statusBtn: document.getElementById('statusBtn'),
+        statusDot: document.getElementById('statusDot'),
+        statusPop: document.getElementById('statusPop'),
+        expandWideBtn: document.getElementById('expandWideBtn'),
+        notifyBtn: document.getElementById('notifyBtn'),
+        refreshBtn: document.getElementById('refreshBtn'),
+        openGbaBtn: document.getElementById('openGbaBtn'),
+        drawer: document.getElementById('drawer'),
+        botSearch: document.getElementById('botSearch'),
+        drawerList: document.getElementById('drawerList'),
+        personaBar: document.getElementById('personaBar'),
+        messages: document.getElementById('messages'),
+        multiBar: document.getElementById('multiBar'),
+        presetsBar: document.getElementById('presetsBar'),
+        presetEditor: document.getElementById('presetEditor'),
+        presetLabelInput: document.getElementById('presetLabelInput'),
+        presetPrefixInput: document.getElementById('presetPrefixInput'),
+        presetSaveBtn: document.getElementById('presetSaveBtn'),
+        presetCancelBtn: document.getElementById('presetCancelBtn'),
+        ctxPicker: document.getElementById('ctxPicker'),
+        attachments: document.getElementById('attachments'),
+        ctxBtn: document.getElementById('ctxBtn'),
+        multiToggleBtn: document.getElementById('multiToggleBtn'),
+        modeToggleBtn: document.getElementById('modeToggleBtn'),
+        composerInput: document.getElementById('composerInput'),
+        sendBtn: document.getElementById('sendBtn'),
+        toast: document.getElementById('toast'),
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        el.toast.textContent = msg;
+        el.toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2400);
+      }
+
+      function getSelectedBot() {
+        return state.bots.find((b) => b.id === state.selectedBotId) || null;
+      }
+
+      function getBotById(id) {
+        return state.bots.find((b) => b.id === id) || null;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function safeColorHex(color) {
+        return /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? String(color) : '#6366F1';
+      }
+
+      function renderMarkdown(raw) {
+        const text = String(raw || '');
+        const blocks = [];
+        const withCodeTokens = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, _lang, code) => {
+          const idx = blocks.length;
+          blocks.push('<pre><code>' + escapeHtml(code.replace(/\n$/, '')) + '</code></pre>');
+          return '\x00CODEBLOCK' + idx + '\x00';
+        });
+
+        const lines = withCodeTokens.split('\n');
+        let html = '';
+        let inList = false;
+
+        function inlineFmt(s) {
+          let out = escapeHtml(s);
+          out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a data-href="$2">$1</a>');
+          out = out.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a data-href="$2">$2</a>');
+          return out;
+        }
+
+        for (const line of lines) {
+          const cbMatch = line.match(/^\x00CODEBLOCK(\d+)\x00$/);
+          if (cbMatch) {
+            if (inList) { html += '</ul>'; inList = false; }
+            html += blocks[Number(cbMatch[1])];
+            continue;
+          }
+          const listMatch = line.match(/^\s*[-*•]\s+(.*)$/);
+          if (listMatch) {
+            if (!inList) { html += '<ul>'; inList = true; }
+            html += '<li>' + inlineFmt(listMatch[1]) + '</li>';
+            continue;
+          }
+          if (inList) { html += '</ul>'; inList = false; }
+          if (!line.trim()) continue;
+          html += '<p>' + inlineFmt(line) + '</p>';
+        }
+        if (inList) html += '</ul>';
+        return html || '<p></p>';
+      }
+
+      function formatTime(ts) {
+        if (!ts) return '';
+        try {
+          return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } catch {
+          return '';
+        }
+      }
+
+      function botInitial(name) {
+        const s = String(name || 'G').trim();
+        return s ? s.slice(0, 1).toUpperCase() : 'G';
+      }
+
+      function totalUnreadCount() {
+        let count = 0;
+        for (const [id, n] of state.unreadByBot.entries()) {
+          if (id !== state.selectedBotId) count += n;
+        }
+        return count;
+      }
+
+      function syncStatusBarUnread() {
+        const count = totalUnreadCount();
+        void orca.plugin.request('gba.statusBar.setUnread', { count }).catch(() => {});
+      }
+
+      function getPresetsForBot(bot) {
+        if (!bot) return [];
+        if (Array.isArray(state.presetsByBot[bot.id])) return state.presetsByBot[bot.id];
+        if (Array.isArray(state.presetsByBot[`name:${bot.name}`])) return state.presetsByBot[`name:${bot.name}`];
+        return [];
+      }
+
+      function buildBotListHtml() {
+        const q = state.searchQuery.trim().toLowerCase();
+        const filtered = state.bots.filter((b) => {
+          if (!q) return true;
+          return b.name.toLowerCase().includes(q) || b.description.toLowerCase().includes(q);
+        });
+        const pinned = filtered.filter((b) => b.isMain || b.pinned);
+        const others = filtered.filter((b) => !b.isMain && !b.pinned);
+
+        function rowHtml(b) {
+          const active = b.id === state.selectedBotId ? ' active' : '';
+          const unread = state.unreadByBot.get(b.id) || 0;
+          const running = state.runningByBot.has(b.id) ? state.runningByBot.get(b.id) : Boolean(b.isRunning);
+          const badge = b.isMain
+            ? '<span class="tag">主</span>'
+            : b.pinned
+            ? '<span class="tag">置顶</span>'
+            : '';
+          const runningBadge = running ? '<span class="running-dot" title="云端正在思考中…"></span>' : '';
+          const unreadBadge = unread > 0 ? `<span class="tag tag-unread">${unread}</span>` : '';
+          return `
+            <button class="bot-row${active}" type="button" data-bot-id="${escapeHtml(b.id)}">
+              <span class="avatar-dot" style="background:${safeColorHex(b.colorHex)}">${escapeHtml(botInitial(b.name))}</span>
+              <span class="bot-row-body">
+                <span class="bot-row-top">
+                  <span class="bot-row-name">${escapeHtml(b.name)}</span>
+                  ${runningBadge}${badge}${unreadBadge}
+                </span>
+                ${b.description ? `<span class="bot-row-desc">${escapeHtml(b.description)}</span>` : ''}
+              </span>
+            </button>`;
+        }
+
+        let html = '';
+        if (pinned.length) html += `<div class="section-label">置顶 (${pinned.length})</div>` + pinned.map(rowHtml).join('');
+        if (others.length) html += `<div class="section-label">全部 (${others.length})</div>` + others.map(rowHtml).join('');
+        return html || '<div class="section-label" style="text-align:center;padding:20px;">没有匹配的 Bot</div>';
+      }
+
+      function renderHeader() {
+        const bot = getSelectedBot();
+        const dotCls = 'status-dot ' + (state.loading ? 'loading' : state.connected ? '' : 'offline');
+        el.statusDot.className = dotCls;
+        el.railStatusDot.className = dotCls;
+        el.statusDot.title = state.loading
+          ? '正在连接云端 Grok Bot…'
+          : state.connected
+          ? state.engine === 'sdk'
+            ? `SDK 直连 · ${state.bots.length} 个云端 Bot（全量历史 + SSE）`
+            : `GBA 模式 · ${state.bots.length} 个云端 Bot`
+          : '未连接（点击登录 SDK 或启动 GBA）';
+        el.railCount.textContent = state.connected
+          ? `${state.engine === 'sdk' ? 'SDK · ' : 'GBA · '}${state.bots.length} 个`
+          : state.loading
+          ? '连接中'
+          : '离线';
+
+        el.notifyBtn.textContent = state.notifyOnReply ? '🔔' : '🔕';
+        el.notifyBtn.classList.toggle('muted', !state.notifyOnReply);
+        el.notifyBtn.title = state.notifyOnReply ? '云端回复系统通知：已开启（点击关闭）' : '云端回复系统通知：已静音（点击开启）';
+
+        if (bot) {
+          el.activeAvatar.style.background = bot.colorHex || '#6366F1';
+          el.activeAvatar.textContent = botInitial(bot.name);
+          el.activeBotName.textContent = bot.name;
+          el.activeBotTag.style.display = bot.isMain || bot.pinned ? 'inline-block' : 'none';
+          el.activeBotTag.textContent = bot.isMain ? '主 Bot' : '置顶';
+        } else {
+          el.activeAvatar.style.background = '#64748b';
+          el.activeAvatar.textContent = 'G';
+          el.activeBotName.textContent = state.loading ? '连接中…' : '选择 Grok Bot';
+          el.activeBotTag.style.display = 'none';
+        }
+
+        const unreadTotal = totalUnreadCount();
+        el.unreadTotalTag.style.display = unreadTotal > 0 ? 'inline-block' : 'none';
+        el.unreadTotalTag.textContent = String(unreadTotal);
+
+        if (bot && bot.description) {
+          el.personaBar.textContent = bot.description;
+          el.personaBar.classList.remove('hidden');
+        } else {
+          el.personaBar.classList.add('hidden');
+        }
+      }
+
+      function renderBotLists() {
+        const listHtml = buildBotListHtml();
+        el.railList.innerHTML = listHtml;
+        el.drawer.classList.toggle('open', state.drawerOpen);
+        if (state.drawerOpen) el.drawerList.innerHTML = listHtml;
+      }
+
+      function renderPresetsBar() {
+        const bot = getSelectedBot();
+        if (!state.connected || !bot) {
+          el.presetsBar.classList.add('hidden');
+          return;
+        }
+        el.presetsBar.classList.remove('hidden');
+        const list = getPresetsForBot(bot);
+        const pills = list
+          .map(
+            (p) => `
+              <span class="preset-pill" data-use-preset="${escapeHtml(p.id)}" title="${escapeHtml(p.prefix)}">
+                <span>${escapeHtml(p.label)}</span>
+                <button class="preset-del" type="button" data-del-preset="${escapeHtml(p.id)}" title="删除">×</button>
+              </span>`
+          )
+          .join('');
+        el.presetsBar.innerHTML =
+          pills +
+          `<button class="preset-pill" type="button" data-open-preset-editor="1" style="color:var(--orca-muted-foreground);">+ 快捷指令</button>`;
+      }
+
+      function renderMultiBar() {
+        el.multiToggleBtn.classList.toggle('active', state.multiMode);
+        if (!state.multiMode || !state.connected) {
+          el.multiBar.classList.add('hidden');
+          el.sendBtn.textContent = state.composeMode ? '存草稿' : '发送';
+          return;
+        }
+        el.multiBar.classList.remove('hidden');
+        const active = getSelectedBot();
+        if (state.multiBotIds.size === 0 && active) state.multiBotIds.add(active.id);
+
+        // Show pinned bots + active bot + any already selected bots
+        const pool = [];
+        const seen = new Set();
+        for (const b of state.bots) {
+          if (b.isMain || b.pinned || b.id === state.selectedBotId || state.multiBotIds.has(b.id)) {
+            if (!seen.has(b.id)) { seen.add(b.id); pool.push(b); }
+          }
+        }
+        // Also include 设计师 if present and not already shown
+        for (const b of state.bots) {
+          if ((b.name === '设计师' || b.name === 'Copy Humanizer') && !seen.has(b.id)) {
+            seen.add(b.id); pool.push(b);
+          }
+        }
+
+        const chips = pool
+          .map((b) => {
+            const sel = state.multiBotIds.has(b.id) ? ' selected' : '';
+            return `<button class="preset-pill${sel}" type="button" data-toggle-multi-bot="${escapeHtml(b.id)}">${escapeHtml(b.name)}</button>`;
+          })
+          .join('');
+        el.multiBar.innerHTML = `<span style="font-size:11px;color:var(--orca-muted-foreground);">多发目标 (${state.multiBotIds.size})：</span>` + chips;
+        el.sendBtn.textContent = state.composeMode
+          ? `存 ${state.multiBotIds.size} 份草稿`
+          : `同时发给 ${state.multiBotIds.size} 个`;
+      }
+
+      function renderAttachments() {
+        const ctxHtml = state.contextItems
+          .map(
+            (c, idx) =>
+              `<span class="chip" title="${escapeHtml(c.inlineText || c.attachmentPath || c.label)}"><span>${escapeHtml(c.label)}</span><button type="button" data-rm-ctx="${idx}">×</button></span>`
+          )
+          .join('');
+        const fileHtml = state.files
+          .map((file, idx) => {
+            const label = file.split('/').pop() || file;
+            return `<span class="chip" title="${escapeHtml(file)}"><span>📎 ${escapeHtml(label)}</span><button type="button" data-rm-file="${idx}">×</button></span>`;
+          })
+          .join('');
+        el.attachments.innerHTML = ctxHtml + fileHtml;
+      }
+
+      function renderCtxPicker() {
+        el.ctxBtn.classList.toggle('active', state.ctxPickerOpen);
+        el.ctxPicker.classList.toggle('open', state.ctxPickerOpen);
+        if (!state.ctxPickerOpen) return;
+        if (state.ctxPickerLoading) {
+          el.ctxPicker.innerHTML = '<div class="ctx-picker-head"><span>正在整理可带入的资料…</span></div>';
+          return;
+        }
+        const data = state.ctxPickerData || { recentBots: [], focusedProject: null, recentFiles: [] };
+
+        let projectHtml = '';
+        if (data.focusedProject) {
+          const p = data.focusedProject;
+          const sub =
+            p.changedFileCount > 0
+              ? `发现 ${p.changedFileCount} 个改动文件 · 点一下自动整理带上（太长会自动转附件）`
+              : '点一下自动带上当前项目说明';
+          projectHtml = `
+            <div class="ctx-group">
+              <div class="ctx-group-title">当前打开的项目</div>
+              <button class="ctx-card" type="button" data-pick-project="1">
+                <span class="ctx-card-title"><span>📁 ${escapeHtml(p.name)}</span><span class="tag">点一下带上</span></span>
+                <span class="ctx-card-sub">${escapeHtml(sub)}</span>
+              </button>
+            </div>`;
+        }
+
+        let botsHtml = '';
+        if (data.recentBots && data.recentBots.length > 0) {
+          botsHtml = `
+            <div class="ctx-group">
+              <div class="ctx-group-title">刚聊过的 Orca Bot（不用复制粘贴）</div>
+              ${data.recentBots
+                .slice(0, 6)
+                .map(
+                  (b, i) => `
+                    <button class="ctx-card" type="button" data-pick-bot="${i}">
+                      <span class="ctx-card-title"><span>💬 ${escapeHtml(b.name)} 刚才的回复</span><span class="tag">带上</span></span>
+                      <span class="ctx-card-sub">${escapeHtml(b.preview)}</span>
+                    </button>`
+                )
+                .join('')}
+            </div>`;
+        }
+
+        const fq = state.ctxFileQuery.trim().toLowerCase();
+        const files = (data.recentFiles || []).filter(
+          (f) => !fq || f.name.toLowerCase().includes(fq) || f.relPath.toLowerCase().includes(fq)
+        );
+        const filesHtml = `
+          <div class="ctx-group">
+            <div class="ctx-group-title">选个文件（也可以直接 Cmd+V 粘截图 或 拖文件进来）</div>
+            ${
+              data.recentFiles && data.recentFiles.length > 0
+                ? `<input id="ctxFileSearch" class="attach-input" style="font-family:inherit;" type="search" placeholder="搜当前项目里的文件名…" value="${escapeHtml(state.ctxFileQuery)}" />
+                   <div class="ctx-file-chips">
+                     ${files
+                       .slice(0, 14)
+                       .map(
+                         (f) =>
+                           `<button class="preset-pill" type="button" data-pick-file="${escapeHtml(f.fullPath)}" data-pick-file-name="${escapeHtml(f.name)}" title="${escapeHtml(f.relPath)}">📄 ${escapeHtml(f.name)}</button>`
+                       )
+                       .join('')}
+                   </div>`
+                : ''
+            }
+            <div style="display:flex;gap:6px;margin-top:2px;">
+              <input id="ctxManualPath" class="attach-input" type="text" placeholder="或直接贴入本地文件绝对路径，回车添加" />
+              <button class="btn-subtle" type="button" data-add-manual-path="1">添加</button>
+            </div>
+          </div>`;
+
+        el.ctxPicker.innerHTML = `
+          <div class="ctx-picker-head">
+            <span>给这次提问带点资料（不会弄脏输入框）</span>
+            <button class="btn-subtle" type="button" data-close-ctx-picker="1">收起</button>
+          </div>
+          ${projectHtml}
+          ${botsHtml}
+          ${filesHtml}
+          <div class="ctx-tip">提示：选完会变成小标签挂在输入框上方，直接写你的问题发出去就行。</div>`;
+      }
+
+      function renderStatusPop() {
+        el.statusPop.classList.toggle('open', state.statusPopOpen);
+        if (!state.statusPopOpen) return;
+        const engineLabel =
+          state.engine === 'sdk'
+            ? 'SDK 直连（全端历史 + SSE）'
+            : state.engine === 'gba'
+            ? 'GBA 本地模式'
+            : '未连接';
+        const gbaLabel = state.gbaConnected ? '在线（附件直传就绪）' : '未启动（发附件时自动拉起）';
+        el.statusPop.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;font-weight:600;">
+            <span>连接状态</span>
+            <button class="btn-subtle" type="button" data-close-status-pop="1">关闭</button>
+          </div>
+          <div class="status-pop-row"><span>当前模式</span><strong>${escapeHtml(engineLabel)}</strong></div>
+          <div class="status-pop-row"><span>附件通道</span><strong>${escapeHtml(gbaLabel)}</strong></div>
+          <div style="display:flex;flex-direction:column;gap:5px;margin-top:2px;">
+            <button class="btn-primary" type="button" data-pop-sdk-login="1">${state.engine === 'sdk' ? '重新授权 SDK 登录' : '登录 Grok Bot SDK（推荐）'}</button>
+            <button class="btn-subtle" type="button" data-pop-open-workbench="1" style="justify-content:center;">⤢ 在主区域打开双栏大屏</button>
+            <button class="btn-subtle" type="button" data-pop-launch-gba="1" style="justify-content:center;">${state.gbaConnected ? '打开 Grok Bot Anywhere' : '启动 Grok Bot Anywhere'}</button>
+          </div>`;
+      }
+
+      function renderDispatchBox(key) {
+        if (state.dispatchKey !== key) return '';
+        if (state.dispatchLoading) {
+          return '<div class="dispatch-box"><div class="dispatch-head">正在读取可派发的 Orca Bot…</div></div>';
+        }
+        const targets = state.dispatchTargets || { orcaBots: [], liveAgents: [], workspaces: [] };
+        const orcaBots = Array.isArray(targets.orcaBots) ? targets.orcaBots : [];
+        const focusedWs = (targets.workspaces || []).find((w) => w.isFocused) || (targets.workspaces || [])[0] || null;
+
+        const quickBotChips = orcaBots
+          .slice(0, 8)
+          .map(
+            (b) =>
+              `<button class="quick-chip" type="button" data-quick-bot-id="${escapeHtml(b.id)}" data-quick-bot-wt="${escapeHtml(b.worktreeId || '')}" data-quick-bot-path="${escapeHtml(b.path || '')}" data-quick-bot-agent="${escapeHtml(b.agent || 'antigravity')}" data-quick-bot-name="${escapeHtml(b.name)}" ${state.dispatchBusy ? 'disabled' : ''}>交给 ${escapeHtml(b.name)}</button>`
+          )
+          .join('');
+
+        const quickWsChip = focusedWs
+          ? `<button class="quick-chip" type="button" data-quick-ws-id="${escapeHtml(focusedWs.id)}" data-quick-ws-path="${escapeHtml(focusedWs.path || '')}" data-quick-ws-name="${escapeHtml(focusedWs.name)}" ${state.dispatchBusy ? 'disabled' : ''}>📁 交给当前项目（${escapeHtml(focusedWs.name)}）</button>`
+          : '';
+
+        const botOptions = orcaBots.length
+          ? orcaBots
+              .map(
+                (b) =>
+                  `<option value="${escapeHtml(b.id)}" data-bot-wt="${escapeHtml(b.worktreeId || '')}" data-bot-path="${escapeHtml(b.path || '')}" data-bot-agent="${escapeHtml(b.agent || 'antigravity')}">${escapeHtml(b.name)}${b.agent ? ' (' + escapeHtml(b.agent) + ')' : ''}</option>`
+              )
+              .join('')
+          : '<option value="">未发现 Orca Bot</option>';
+
+        const wsOptions = targets.workspaces.length
+          ? targets.workspaces
+              .map((w) => {
+                const label = `${w.isFocused ? '★ ' : ''}${w.name}${w.project ? ' · ' + w.project : ''}${w.branch ? ' [' + w.branch + ']' : ''}`;
+                return `<option value="${escapeHtml(w.id)}" data-ws-path="${escapeHtml(w.path || '')}">${escapeHtml(label)}</option>`;
+              })
+              .join('')
+          : '<option value="">未发现工作区</option>';
+
+        const liveSection = targets.liveAgents.length
+          ? `
+            <div class="dispatch-section">
+              <div class="dispatch-label">发给当前运行中的终端</div>
+              <div class="dispatch-row">
+                <select class="dispatch-select" id="dispatchTerminalSelect">
+                  ${targets.liveAgents
+                    .map(
+                      (a) =>
+                        `<option value="${escapeHtml(a.terminalId)}">${escapeHtml(a.workspaceName)} · ${escapeHtml(a.title)} (${escapeHtml(a.agent)})</option>`
+                    )
+                    .join('')}
+                </select>
+                <button class="btn-subtle" type="button" data-exec-send-term="1" ${state.dispatchBusy ? 'disabled' : ''}>发给终端</button>
+              </div>
+            </div>`
+          : '';
+
+        const advancedHtml = state.dispatchAdvancedOpen
+          ? `
+            <textarea class="dispatch-prompt" id="dispatchPromptInput">${escapeHtml(state.dispatchDraft)}</textarea>
+            <div class="dispatch-section">
+              <div class="dispatch-label">全部 Orca Bot</div>
+              <div class="dispatch-row">
+                <select class="dispatch-select" id="dispatchBotSelect" ${orcaBots.length ? '' : 'disabled'}>
+                  ${botOptions}
+                </select>
+                <button class="btn-primary" type="button" data-exec-send-bot="1" ${!orcaBots.length || state.dispatchBusy ? 'disabled' : ''}>派给 Bot</button>
+              </div>
+            </div>
+            <div class="dispatch-section">
+              <div class="dispatch-label">指定工作区与引擎新开 Chat</div>
+              <div class="dispatch-row">
+                <select class="dispatch-select" id="dispatchWsSelect" ${targets.workspaces.length ? '' : 'disabled'}>
+                  ${wsOptions}
+                </select>
+                <select class="dispatch-select" id="dispatchAgentSelect" style="flex:0 0 112px;">
+                  <option value="antigravity">Antigravity</option>
+                  <option value="grok">Grok CLI</option>
+                  <option value="codex">Codex</option>
+                  <option value="claude">Claude</option>
+                </select>
+                <button class="btn-primary" type="button" data-exec-launch-agent="1" ${!targets.workspaces.length || state.dispatchBusy ? 'disabled' : ''}>新开 Chat</button>
+              </div>
+            </div>
+            ${liveSection}`
+          : '';
+
+        return `
+          <div class="dispatch-box" data-dispatch-panel="1">
+            <div class="dispatch-head">
+              <span>点一下直接交给 Orca 执行</span>
+              <button class="btn-subtle" type="button" data-close-dispatch="1">收起</button>
+            </div>
+            <div class="quick-dispatch-chips">
+              ${quickBotChips}
+              ${quickWsChip}
+            </div>
+            <button class="adv-toggle" type="button" data-toggle-dispatch-adv="1">
+              ${state.dispatchAdvancedOpen ? '收起高级设置 ▴' : '修改指令 / 选其他工作区或引擎 ▾'}
+            </button>
+            ${advancedHtml}
+          </div>`;
+      }
+
+      function renderMultiRunCard(run) {
+        const cells = run.items
+          .map((item) => {
+            const b = getBotById(item.botId);
+            const color = b ? b.colorHex : '#6366F1';
+            const rec = item.receipt;
+            let bodyHtml = '';
+            let actionsHtml = '';
+
+            if (item.error) {
+              bodyHtml = `<div style="color:var(--orca-destructive);">发送失败：${escapeHtml(item.error)}</div>`;
+            } else if (!rec) {
+              bodyHtml = `<div class="pending-box"><span class="pulse"></span><span>发送中…</span></div>`;
+            } else if (rec.replies && rec.replies.length > 0) {
+              const joined = rec.replies.map((r) => r.text).join('\n\n');
+              const key = `multi:${rec.id}:0`;
+              bodyHtml = `<div class="msg-bot" style="border:none;padding:0;background:transparent;">${renderMarkdown(joined)}</div>`;
+              actionsHtml = `
+                <div class="bot-actions">
+                  <button class="btn-subtle" type="button" data-copy-text-key="${escapeHtml(rec.id)}" data-copy-bot-id="${escapeHtml(item.botId)}">复制</button>
+                  <button class="btn-subtle${state.dispatchKey === key ? ' active' : ''}" type="button" data-open-dispatch="${escapeHtml(rec.id)}" data-dispatch-idx="0" data-dispatch-bot="${escapeHtml(item.botId)}" data-dispatch-prefix="multi">派发给 Orca ▾</button>
+                  <button class="btn-subtle" type="button" data-save-md="${escapeHtml(rec.id)}" data-save-idx="0" data-save-bot="${escapeHtml(item.botId)}">存为 MD</button>
+                </div>
+                ${renderDispatchBox(key)}`;
+            } else if (state.pendingIds.has(rec.id)) {
+              bodyHtml = `<div class="pending-box"><span class="pulse"></span><span>云端回复中…</span></div>`;
+            } else {
+              bodyHtml = `<div class="pending-box"><span>已送达，等待回复</span><button class="btn-subtle" type="button" data-poll-receipt="${escapeHtml(rec.id)}" style="margin-left:auto;">刷新</button></div>`;
+            }
+
+            return `
+              <div class="compare-cell">
+                <div class="compare-cell-head">
+                  <span class="avatar-dot" style="background:${escapeHtml(color)}">${escapeHtml(botInitial(item.botName))}</span>
+                  <span>${escapeHtml(item.botName)}</span>
+                </div>
+                <div class="compare-cell-body">${bodyHtml}</div>
+                ${actionsHtml}
+              </div>`;
+          })
+          .join('');
+
+        return `
+          <div class="turn">
+            <div class="msg-user-wrap">
+              <div class="msg-user">${escapeHtml(run.text)}</div>
+              <div class="msg-meta">
+                <span>${escapeHtml(formatTime(run.createdAt))}</span>
+                <span>多 Bot 对比 · ${run.items.length} 个目标</span>
+              </div>
+            </div>
+            <div class="compare-card">
+              <div class="compare-header">
+                <span>多 Bot 对比结果</span>
+                <span>挑最满意的一条直接派发给 Orca</span>
+              </div>
+              <div class="compare-grid">${cells}</div>
+            </div>
+          </div>`;
+      }
+
+      function renderMessages(scrollToBottom) {
+        const bot = getSelectedBot();
+        if (state.loading && !state.connected) {
+          el.messages.innerHTML = '<div class="empty-state"><h3>正在连接本机 Grok Bot Anywhere…</h3><p>直接通过本地接口读取云端 Bot 列表，零大模型中转。</p></div>';
+          return;
+        }
+
+        if (!state.connected) {
+          el.messages.innerHTML = `
+            <div class="empty-state">
+              <h3>尚未连接云端 Grok Bot</h3>
+              <p>使用 SDK 浏览器授权直连（免开 GBA，同步全端历史），或启动本地 Grok Bot Anywhere。</p>
+              <div style="display:flex;flex-direction:column;gap:8px;align-items:center;">
+                <button id="sdkLoginBtn" class="btn-primary" type="button">浏览器授权连接 SDK（推荐）</button>
+                <button id="launchGbaBtn" class="btn-subtle" type="button">或启动 Grok Bot Anywhere</button>
+              </div>
+            </div>`;
+          const sdkBtn = document.getElementById('sdkLoginBtn');
+          if (sdkBtn) sdkBtn.addEventListener('click', handleSdkLogin);
+          const launchBtn = document.getElementById('launchGbaBtn');
+          if (launchBtn) launchBtn.addEventListener('click', handleLaunchGba);
+          return;
+        }
+
+        if (!bot) {
+          el.messages.innerHTML = '<div class="empty-state"><h3>暂无可用 Grok Bot</h3><p>请确认已在 Grok Bot Anywhere 中登录并勾选账号。</p></div>';
+          return;
+        }
+
+        const receipts = state.receiptsByBot.get(bot.id) || [];
+        const multiReceiptIds = new Set();
+        const relatedMultiRuns = state.multiRuns.filter((run) => run.items.some((i) => i.botId === bot.id));
+        for (const run of relatedMultiRuns) {
+          for (const item of run.items) {
+            if (item.receipt && item.receipt.id) multiReceiptIds.add(item.receipt.id);
+          }
+        }
+
+        const timeline = [];
+        for (const r of receipts) {
+          if (multiReceiptIds.has(r.id)) continue;
+          timeline.push({ kind: 'single', ts: r.createdAt, data: r });
+        }
+        for (const run of relatedMultiRuns) {
+          timeline.push({ kind: 'multi', ts: run.createdAt, data: run });
+        }
+        timeline.sort((a, b) => a.ts - b.ts);
+
+        if (!timeline.length) {
+          el.messages.innerHTML = `
+            <div class="empty-state">
+              <h3>${escapeHtml(bot.name)}</h3>
+              <p>零中转直连云端原 Bot（保留云端记忆与沙箱）。支持粘贴截图、拖入文件、带入工作区上下文与多 Bot 对比。</p>
+            </div>`;
+          return;
+        }
+
+        const html = timeline
+          .map((entry) => {
+            if (entry.kind === 'multi') return renderMultiRunCard(entry.data);
+            const r = entry.data;
+            const filesLine = r.files && r.files.length
+              ? '\n📎 ' + r.files.map((f) => f.split('/').pop()).join(', ')
+              : '';
+            const statusText =
+              r.status === 'compose' || r.phase === 'draft'
+                ? '草稿'
+                : r.status === 'unconfirmed'
+                ? '未确认'
+                : state.pendingIds.has(r.id)
+                ? '已送达 · 云端回复中'
+                : '已送达';
+
+            let replyHtml = '';
+            if (r.status === 'unconfirmed') {
+              replyHtml = `
+                <div class="warn-box">
+                  <div><strong>状态未确认（未自动重发）</strong>：请到 Grok Bot Anywhere 发送记录核对，回执 <code>${escapeHtml(r.id)}</code></div>
+                  <div><button class="btn-subtle" type="button" data-open-gba="1">打开 GBA 核对</button></div>
+                </div>`;
+            } else if (r.replies && r.replies.length > 0) {
+              replyHtml = r.replies
+                .map((rep, idx) => {
+                  const key = `${r.id}:${idx}`;
+                  const isDispatchOpen = state.dispatchKey === key;
+                  return `
+                    <div class="msg-bot-wrap">
+                      <div class="msg-bot">${renderMarkdown(rep.text)}</div>
+                      <div class="bot-actions">
+                        <button class="btn-subtle" type="button" data-copy-receipt="${escapeHtml(r.id)}" data-copy-idx="${idx}">复制</button>
+                        <button class="btn-subtle${isDispatchOpen ? ' active' : ''}" type="button" data-open-dispatch="${escapeHtml(r.id)}" data-dispatch-idx="${idx}">派发给 Orca ▾</button>
+                        <button class="btn-subtle" type="button" data-save-md="${escapeHtml(r.id)}" data-save-idx="${idx}">存为 MD</button>
+                      </div>
+                      ${renderDispatchBox(key)}
+                    </div>`;
+                })
+                .join('');
+            } else if (state.pendingIds.has(r.id)) {
+              replyHtml = `
+                <div class="pending-box">
+                  <span class="pulse"></span>
+                  <span>云端「${escapeHtml(bot.name)}」正在回复…</span>
+                  <button class="btn-subtle" type="button" data-poll-receipt="${escapeHtml(r.id)}" style="margin-left:auto;">刷新</button>
+                </div>`;
+            } else if (state.timedOutIds.has(r.id)) {
+              replyHtml = `
+                <div class="pending-box">
+                  <span>等待超时，云端可能仍在处理</span>
+                  <button class="btn-subtle" type="button" data-poll-receipt="${escapeHtml(r.id)}" style="margin-left:auto;">拉取回复</button>
+                </div>`;
+            }
+
+            const userHtml =
+              r.text || (r.files && r.files.length)
+                ? `
+                <div class="msg-user-wrap">
+                  <div class="msg-user">${escapeHtml((r.text || '') + filesLine)}</div>
+                  <div class="msg-meta">
+                    <span>${escapeHtml(formatTime(r.createdAt))}</span>
+                    <span>${escapeHtml(statusText)}</span>
+                  </div>
+                </div>`
+                : `
+                <div class="msg-meta" style="justify-content:flex-start;">
+                  <span>${escapeHtml(bot.name)} 主动消息 · ${escapeHtml(formatTime(r.createdAt))}</span>
+                </div>`;
+
+            return `
+              <div class="turn" data-receipt-id="${escapeHtml(r.id)}">
+                ${userHtml}
+                ${replyHtml}
+              </div>`;
+          })
+          .join('');
+
+        const pg = state.paginationByBot.get(bot.id);
+        const loadMoreHtml =
+          pg && pg.hasMore
+            ? `<div class="load-more-wrap"><button class="btn-subtle" type="button" data-load-older="1" ${pg.loadingMore ? 'disabled' : ''}>${pg.loadingMore ? '正在加载更早记录…' : '↑ 加载更早记录'}</button></div>`
+            : '';
+
+        const isCloudRunning = state.runningByBot.has(bot.id) ? Boolean(state.runningByBot.get(bot.id)) : Boolean(bot.isRunning);
+        const hasLocalPending = receipts.some((r) => state.pendingIds.has(r.id));
+        const cloudRunningHtml =
+          isCloudRunning && !hasLocalPending
+            ? `<div class="turn"><div class="pending-box"><span class="pulse"></span><span>云端「${escapeHtml(bot.name)}」正在思考中…</span></div></div>`
+            : '';
+
+        el.messages.innerHTML = loadMoreHtml + html + cloudRunningHtml;
+        if (scrollToBottom) el.messages.scrollTop = el.messages.scrollHeight;
+      }
+
+      function upsertReceipt(receipt) {
+        const botId = receipt.botId || state.selectedBotId;
+        if (!botId) return;
+        const list = (state.receiptsByBot.get(botId) || []).slice();
+        const idx = list.findIndex((item) => item.id === receipt.id);
+        if (idx >= 0) list[idx] = receipt;
+        else list.push(receipt);
+        list.sort((a, b) => a.createdAt - b.createdAt);
+        state.receiptsByBot.set(botId, list);
+
+        // Also update any matching multi-bot comparison item
+        for (const run of state.multiRuns) {
+          for (const item of run.items) {
+            if (item.receipt && item.receipt.id === receipt.id) {
+              item.receipt = receipt;
+            }
+          }
+        }
+      }
+
+      function findReceipt(receiptId, botIdHint) {
+        if (botIdHint) {
+          const list = state.receiptsByBot.get(botIdHint) || [];
+          const hit = list.find((item) => item.id === receiptId);
+          if (hit) return hit;
+        }
+        for (const list of state.receiptsByBot.values()) {
+          const hit = list.find((item) => item.id === receiptId);
+          if (hit) return hit;
+        }
+        return null;
+      }
+
+      function findReplyText(receiptId, idx, botIdHint) {
+        const rec = findReceipt(receiptId, botIdHint || state.selectedBotId);
+        if (!rec || !Array.isArray(rec.replies)) return '';
+        if (idx === -1) return rec.replies.map((r) => r.text).join('\n\n');
+        return rec.replies[idx] ? rec.replies[idx].text : rec.replies.map((r) => r.text).join('\n\n');
+      }
+
+      async function loadHistory(bot, scrollToBottom, silent, beforeSeq) {
+        if (!bot || !state.connected) return;
+        try {
+          const req = {
+            accountId: bot.accountId,
+            botId: bot.id,
+            sessionId: bot.sessionId || '',
+            limit: 50,
+          };
+          if (beforeSeq) req.beforeSeq = beforeSeq;
+          const res = await orca.plugin.request('gba.history', req);
+          const incoming = Array.isArray(res?.receipts) ? res.receipts : [];
+          if (res?.engine === 'sdk') {
+            const prevPg = state.paginationByBot.get(bot.id) || { oldestSeq: null, hasMore: false, loadingMore: false };
+            const nextOldest =
+              beforeSeq && res.oldestSeq
+                ? res.oldestSeq
+                : !beforeSeq
+                ? res.oldestSeq ?? prevPg.oldestSeq
+                : prevPg.oldestSeq;
+            state.paginationByBot.set(bot.id, {
+              oldestSeq: nextOldest,
+              hasMore: Boolean(res.hasMore),
+              loadingMore: false,
+            });
+            if (beforeSeq) {
+              const cur = state.receiptsByBot.get(bot.id) || [];
+              const byId = new Map();
+              for (const item of incoming) byId.set(item.id, item);
+              for (const item of cur) byId.set(item.id, item);
+              const merged = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt);
+              state.receiptsByBot.set(bot.id, merged);
+              if (state.selectedBotId === bot.id) {
+                const prevHeight = el.messages.scrollHeight;
+                renderMessages(false);
+                el.messages.scrollTop = Math.max(0, el.messages.scrollHeight - prevHeight);
+              }
+              return;
+            }
+            applySdkHistory(bot.id, incoming, scrollToBottom);
+            return;
+          }
+          const existing = state.receiptsByBot.get(bot.id) || [];
+          const merged = new Map();
+          for (const item of existing) merged.set(item.id, item);
+          for (const item of incoming) {
+            merged.set(item.id, item);
+            if (item.replies && item.replies.length > 0) {
+              state.pendingIds.delete(item.id);
+              state.timedOutIds.delete(item.id);
+            }
+          }
+          const sorted = Array.from(merged.values()).sort((a, b) => a.createdAt - b.createdAt);
+          state.receiptsByBot.set(bot.id, sorted);
+          if (state.selectedBotId === bot.id) renderMessages(scrollToBottom);
+        } catch {
+          if (beforeSeq) {
+            const pg = state.paginationByBot.get(bot.id);
+            if (pg) { pg.loadingMore = false; renderMessages(false); }
+          }
+          if (!silent) showToast('读取历史记录失败');
+        }
+      }
+
+      function applySdkHistory(botId, incoming, scrollToBottom) {
+        const existing = state.receiptsByBot.get(botId) || [];
+        // Preserve older cloud pages loaded via "加载更早记录" when a fresh tail sync arrives
+        const oldestIncomingTs = incoming.reduce((min, c) => Math.min(min, c.createdAt || Infinity), Infinity);
+        const incomingIds = new Set(incoming.map((c) => c.id));
+        const olderLoaded = existing.filter(
+          (item) => !state.pendingIds.has(item.id) && !incomingIds.has(item.id) && item.createdAt < oldestIncomingTs
+        );
+        // Keep any local pending optimistic sends that haven't shown up in cloud transcript yet
+        const pendingOptimistic = existing.filter((item) => {
+          if (!state.pendingIds.has(item.id)) return false;
+          const matchedInCloud = incoming.some(
+            (c) => c.id === item.id || (c.text && item.text && c.text === item.text && Math.abs(c.createdAt - item.createdAt) < 120000)
+          );
+          if (matchedInCloud) {
+            const match = incoming.find(
+              (c) => c.id === item.id || (c.text && item.text && c.text === item.text && Math.abs(c.createdAt - item.createdAt) < 120000)
+            );
+            if (match && match.replies && match.replies.length > 0) {
+              state.pendingIds.delete(item.id);
+              state.timedOutIds.delete(item.id);
+            }
+            return false;
+          }
+          return true;
+        });
+
+        const combined = [...olderLoaded, ...incoming, ...pendingOptimistic].sort((a, b) => a.createdAt - b.createdAt);
+        state.receiptsByBot.set(botId, combined);
+
+        // Sync multi-bot comparison cards too
+        for (const run of state.multiRuns) {
+          for (const item of run.items) {
+            if (item.botId !== botId || !item.receipt) continue;
+            const match = incoming.find(
+              (c) =>
+                c.id === item.receipt.id ||
+                (c.text && item.receipt.text && c.text === item.receipt.text && Math.abs(c.createdAt - item.receipt.createdAt) < 120000)
+            );
+            if (match) {
+              item.receipt = match;
+              if (match.replies && match.replies.length > 0) {
+                state.pendingIds.delete(item.receipt.id);
+              }
+            }
+          }
+        }
+
+        syncPendingTimer();
+        if (state.selectedBotId === botId) {
+          renderMessages(scrollToBottom);
+        }
+      }
+
+      async function readEditorDocBotId() {
+        if (!orca.document || !orca.document.get) return null;
+        try {
+          const doc = await Promise.race([
+            orca.document.get(),
+            new Promise((resolve) => setTimeout(() => resolve(null), 600)),
+          ]);
+          if (doc && doc.content && doc.content.kind === 'text') {
+            const parsed = JSON.parse(doc.content.text || '{}');
+            if (typeof parsed.selectedBotId === 'string' && parsed.selectedBotId.trim()) {
+              return parsed.selectedBotId.trim();
+            }
+          }
+        } catch {}
+        return null;
+      }
+
+      async function bootstrap() {
+        state.loading = true;
+        renderHeader();
+
+        const [docBotId, bootRes, prefsRes] = await Promise.all([
+          readEditorDocBotId(),
+          orca.plugin.request('gba.bootstrap').catch((err) => ({ __err: err })),
+          orca.plugin.request('gba.prefs.get').catch(() => null),
+        ]);
+
+        if (prefsRes) {
+          state.presetsByBot = prefsRes.presetsByBot || {};
+          state.notifyOnReply = typeof prefsRes.notifyOnReply === 'boolean' ? prefsRes.notifyOnReply : true;
+        }
+
+        if (bootRes && !bootRes.__err) {
+          state.connected = Boolean(bootRes.connected);
+          state.engine = bootRes.engine || (bootRes.connected ? 'gba' : 'none');
+          state.gbaConnected = Boolean(bootRes.gbaConnected);
+          state.bots = Array.isArray(bootRes.bots) ? bootRes.bots : [];
+          for (const b of state.bots) {
+            if (typeof b.isRunning === 'boolean') state.runningByBot.set(b.id, b.isRunning);
+          }
+          state.error = bootRes.error || '';
+          const preferred = docBotId || state.selectedBotId || bootRes.selectedBotId;
+          if (preferred && state.bots.some((b) => b.id === preferred)) {
+            state.selectedBotId = preferred;
+          } else {
+            state.selectedBotId = state.bots[0]?.id || null;
+          }
+        } else {
+          state.connected = false;
+          state.engine = 'none';
+          state.error = bootRes?.__err?.code || 'UNAVAILABLE';
+        }
+        state.loading = false;
+        renderHeader();
+        renderBotLists();
+        renderPresetsBar();
+        renderMultiBar();
+        renderMessages(true);
+        syncStatusBarUnread();
+        const active = getSelectedBot();
+        if (state.connected && active) {
+          await loadHistory(active, true, false);
+        }
+      }
+
+      async function handleSdkLogin() {
+        const btn = document.getElementById('sdkLoginBtn');
+        if (btn) { btn.disabled = true; btn.textContent = '正在打开浏览器登录…'; }
+        try {
+          const res = await orca.plugin.request('sdk.loginStart');
+          if (res && res.loginUrl && orca.shell && orca.shell.openExternal) {
+            await orca.shell.openExternal(res.loginUrl);
+            showToast('请在浏览器完成登录，完成后会自动连上');
+          }
+        } catch {
+          showToast('发起 SDK 登录失败');
+          if (btn) { btn.disabled = false; btn.textContent = '浏览器授权连接 SDK（推荐）'; }
+        }
+      }
+
+      async function handleLaunchGba() {
+        const btn = document.getElementById('launchGbaBtn');
+        if (btn) { btn.disabled = true; btn.textContent = '正在启动…'; }
+        state.loading = true;
+        renderHeader();
+        try {
+          const res = await orca.plugin.request('gba.launch', undefined, { timeoutMs: 25000 });
+          state.connected = Boolean(res?.connected);
+          state.bots = Array.isArray(res?.bots) ? res.bots : [];
+          state.selectedBotId = res?.selectedBotId || state.bots[0]?.id || null;
+        } catch {
+          showToast('启动失败，请手动打开 Grok Bot Anywhere');
+        } finally {
+          state.loading = false;
+        }
+        renderHeader();
+        renderBotLists();
+        renderPresetsBar();
+        renderMultiBar();
+        renderMessages(true);
+        const active = getSelectedBot();
+        if (state.connected && active) await loadHistory(active, true, false);
+      }
+
+      async function selectBot(botId) {
+        state.selectedBotId = botId;
+        state.drawerOpen = false;
+        state.dispatchKey = null;
+        state.unreadByBot.delete(botId);
+        renderHeader();
+        renderBotLists();
+        renderPresetsBar();
+        renderMultiBar();
+        renderMessages(true);
+        syncStatusBarUnread();
+        el.composerInput.focus();
+        void orca.plugin.request('gba.selectBot', { botId }).catch(() => {});
+        const bot = getSelectedBot();
+        if (bot) await loadHistory(bot, true, false);
+      }
+
+      let pendingPollTimer = null;
+      function syncPendingTimer() {
+        if (state.pendingIds.size === 0) {
+          if (pendingPollTimer) { clearInterval(pendingPollTimer); pendingPollTimer = null; }
+          return;
+        }
+        if (pendingPollTimer) return;
+        pendingPollTimer = setInterval(async () => {
+          if (state.pendingIds.size === 0) { syncPendingTimer(); return; }
+          const ids = Array.from(state.pendingIds);
+          for (const rid of ids) {
+            try {
+              const res = await orca.plugin.request('gba.pollReceipt', { receiptId: rid });
+              const rec = res && res.receipt;
+              if (!rec || !rec.id) continue;
+              const hasReply = Array.isArray(rec.replies) && rec.replies.length > 0;
+              if (hasReply || rec.status === 'unconfirmed' || rec.status === 'failed') {
+                state.pendingIds.delete(rid);
+                state.timedOutIds.delete(rid);
+                upsertReceipt(rec);
+                if (rec.botId && rec.botId !== state.selectedBotId && hasReply) {
+                  state.unreadByBot.set(rec.botId, (state.unreadByBot.get(rec.botId) || 0) + 1);
+                }
+                renderHeader();
+                renderBotLists();
+                syncStatusBarUnread();
+                renderMessages(true);
+              }
+            } catch {}
+          }
+          syncPendingTimer();
+        }, 2500);
+      }
+
+      function readFileAsBase64(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('READ_FAILED'));
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function stageDroppedOrPastedFiles(fileList) {
+        const arr = Array.from(fileList || []);
+        if (!arr.length) return;
+        let added = 0;
+        for (const f of arr) {
+          if (f.size > 12 * 1024 * 1024) {
+            showToast(`文件过大（上限 12MB）：${f.name}`);
+            continue;
+          }
+          try {
+            const b64 = await readFileAsBase64(f);
+            const name = f.name || `screenshot-${Date.now()}.png`;
+            const staged = await orca.plugin.request('gba.stageAttachment', { filename: name, base64: b64 });
+            if (staged && staged.path && !state.files.includes(staged.path)) {
+              state.files.push(staged.path);
+              added += 1;
+            }
+          } catch {
+            showToast(`附件暂存失败：${f.name || '图片'}`);
+          }
+        }
+        if (added > 0) {
+          renderAttachments();
+          showToast(`已添加 ${added} 个附件`);
+        }
+      }
+
+      async function sendMessage() {
+        const bot = getSelectedBot();
+        const rawText = el.composerInput.value.trim();
+        if (!state.connected) { showToast('请先启动 Grok Bot Anywhere'); return; }
+        if (!rawText && state.files.length === 0 && state.contextItems.length === 0) return;
+        if (state.sending) return;
+
+        const inlineCtxParts = state.contextItems.map((c) => c.inlineText).filter(Boolean);
+        const text =
+          rawText && inlineCtxParts.length
+            ? `${rawText}\n\n---\n${inlineCtxParts.join('\n\n')}`
+            : rawText || inlineCtxParts.join('\n\n');
+        const ctxFiles = state.contextItems.map((c) => c.attachmentPath).filter(Boolean);
+        const allFiles = Array.from(new Set([...state.files, ...ctxFiles]));
+
+        // Multi-bot broadcast mode
+        if (state.multiMode) {
+          const targets = Array.from(state.multiBotIds)
+            .map((id) => getBotById(id))
+            .filter(Boolean)
+            .map((b) => ({ accountId: b.accountId, botId: b.id, botName: b.name }));
+          if (!targets.length) { showToast('请至少选择一个目标 Bot'); return; }
+
+          state.sending = true;
+          el.sendBtn.disabled = true;
+          const savedFiles = state.files.slice();
+          const savedCtx = state.contextItems.slice();
+          const compose = state.composeMode;
+          el.composerInput.value = '';
+          el.composerInput.style.height = '44px';
+          state.files = [];
+          state.contextItems = [];
+          state.ctxPickerOpen = false;
+          renderCtxPicker();
+          renderAttachments();
+
+          try {
+            const res = await orca.plugin.request(
+              'gba.sendMulti',
+              { targets, text, files: allFiles, compose },
+              { timeoutMs: 65000 }
+            );
+            const items = Array.isArray(res?.items) ? res.items : [];
+            const run = {
+              id: `multi-${Date.now()}`,
+              createdAt: Date.now(),
+              text: rawText || text,
+              items,
+            };
+            state.multiRuns.push(run);
+            for (const item of items) {
+              if (item.receipt && item.receipt.id) {
+                upsertReceipt(item.receipt);
+                if (!compose && item.receipt.status !== 'unconfirmed' && (!item.receipt.replies || item.receipt.replies.length === 0)) {
+                  state.pendingIds.add(item.receipt.id);
+                }
+              }
+            }
+            syncPendingTimer();
+            renderMessages(true);
+            showToast(compose ? `已为 ${items.length} 个 Bot 存草稿` : `已同时发给 ${items.length} 个 Bot`);
+          } catch (err) {
+            el.composerInput.value = rawText;
+            state.files = savedFiles;
+            state.contextItems = savedCtx;
+            renderAttachments();
+            showToast('多发失败：' + (err?.code || '请检查 GBA 连接'));
+          } finally {
+            state.sending = false;
+            el.sendBtn.disabled = false;
+            el.composerInput.focus();
+          }
+          return;
+        }
+
+        // Single-bot send mode
+        if (!bot) { showToast('请先选择一个 Bot'); return; }
+        state.sending = true;
+        el.sendBtn.disabled = true;
+        const savedFiles = state.files.slice();
+        const savedCtx = state.contextItems.slice();
+        const compose = state.composeMode;
+        el.composerInput.value = '';
+        el.composerInput.style.height = '44px';
+        state.files = [];
+        state.contextItems = [];
+        state.ctxPickerOpen = false;
+        renderCtxPicker();
+        renderAttachments();
+
+        if ((allFiles.length > 0 || compose) && !state.gbaConnected) {
+          showToast('正在后台启动附件上传服务，请稍候…');
+        }
+
+        try {
+          const res = await orca.plugin.request(
+            'gba.send',
+            { accountId: bot.accountId, botId: bot.id, sessionId: bot.sessionId || '', text, files: allFiles, compose },
+            { timeoutMs: 65000 }
+          );
+          if (res?.engine === 'gba') state.gbaConnected = true;
+          const receipt = res?.receipt;
+          if (receipt && receipt.id) {
+            if (!compose && receipt.status !== 'unconfirmed' && (!receipt.replies || receipt.replies.length === 0)) {
+              state.pendingIds.add(receipt.id);
+              syncPendingTimer();
+            }
+            upsertReceipt(receipt);
+            renderMessages(true);
+            if (compose) showToast('已存入草稿箱');
+          }
+        } catch (err) {
+          el.composerInput.value = rawText;
+          state.files = savedFiles;
+          state.contextItems = savedCtx;
+          renderAttachments();
+          const friendly = err?.code === 'APP_NOT_RUNNING'
+            ? '发送附件需要 Grok Bot Anywhere，请点右上角启动后重试'
+            : '发送失败，请稍后重试';
+          showToast(friendly);
+        } finally {
+          state.sending = false;
+          el.sendBtn.disabled = false;
+          el.composerInput.focus();
+        }
+      }
+
+      orca.plugin.on('sdk.historySync', (payload) => {
+        const botId = payload?.botId;
+        const incoming = Array.isArray(payload?.receipts) ? payload.receipts : [];
+        if (!botId) return;
+        const prev = state.receiptsByBot.get(botId) || [];
+        const prevReplyCount = prev.reduce((sum, r) => sum + (r.replies ? r.replies.length : 0), 0);
+        const nextReplyCount = incoming.reduce((sum, r) => sum + (r.replies ? r.replies.length : 0), 0);
+        applySdkHistory(botId, incoming, true);
+        if (botId !== state.selectedBotId && nextReplyCount > prevReplyCount) {
+          state.unreadByBot.set(botId, (state.unreadByBot.get(botId) || 0) + (nextReplyCount - prevReplyCount));
+          renderHeader();
+          renderBotLists();
+          syncStatusBarUnread();
+        }
+      });
+
+      orca.plugin.on('sdk.botRunning', (payload) => {
+        if (!payload || !payload.botId) return;
+        state.runningByBot.set(payload.botId, Boolean(payload.isRunning));
+        renderBotLists();
+        if (payload.botId === state.selectedBotId) renderMessages(false);
+      });
+
+      orca.plugin.on('sdk.authChanged', (payload) => {
+        if (payload && payload.authenticated) {
+          showToast('Grok Bot SDK 登录成功');
+          void bootstrap();
+        } else {
+          showToast('SDK 登录未完成：' + (payload?.error || '请重试'));
+        }
+      });
+
+      orca.plugin.on('gba.receiptUpdated', (payload) => {
+        const receipt = payload?.receipt;
+        if (!receipt || !receipt.id) return;
+        const hasReply = Array.isArray(receipt.replies) && receipt.replies.length > 0;
+        const isTerminalError = receipt.status === 'unconfirmed' || receipt.status === 'failed';
+        if (hasReply || isTerminalError || payload.timedOut) {
+          state.pendingIds.delete(receipt.id);
+          syncPendingTimer();
+        }
+        if (payload.timedOut && !hasReply) state.timedOutIds.add(receipt.id);
+        else if (hasReply) state.timedOutIds.delete(receipt.id);
+
+        upsertReceipt(receipt);
+        if (receipt.botId && receipt.botId !== state.selectedBotId && hasReply) {
+          state.unreadByBot.set(receipt.botId, (state.unreadByBot.get(receipt.botId) || 0) + 1);
+        }
+        renderHeader();
+        renderBotLists();
+        syncStatusBarUnread();
+        renderMessages(true);
+      });
+
+      // Auto-sync when returning to panel / focusing window (throttled 6s)
+      function triggerAutoSync() {
+        const now = Date.now();
+        if (!state.connected || now - state.lastAutoSyncAt < 6000) return;
+        state.lastAutoSyncAt = now;
+        const bot = getSelectedBot();
+        if (bot) void loadHistory(bot, false, true);
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') triggerAutoSync();
+      });
+      window.addEventListener('focus', triggerAutoSync);
+
+      // Drag & drop files anywhere in chat column
+      let dragDepth = 0;
+      el.mainCol.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragDepth += 1;
+        el.mainCol.classList.add('drag-over');
+      });
+      el.mainCol.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      el.mainCol.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) el.mainCol.classList.remove('drag-over');
+      });
+      el.mainCol.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        el.mainCol.classList.remove('drag-over');
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          void stageDroppedOrPastedFiles(e.dataTransfer.files);
+        }
+      });
+
+      // Paste screenshot / image directly into composer
+      el.composerInput.addEventListener('paste', (e) => {
+        const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+        const imageFiles = items
+          .filter((it) => it.kind === 'file')
+          .map((it) => it.getAsFile())
+          .filter(Boolean);
+        if (imageFiles.length > 0) {
+          e.preventDefault();
+          void stageDroppedOrPastedFiles(imageFiles);
+        }
+      });
+
+      // Header & drawer events
+      el.botPickerBtn.addEventListener('click', () => {
+        state.drawerOpen = !state.drawerOpen;
+        renderBotLists();
+        if (state.drawerOpen) {
+          el.botSearch.value = state.searchQuery;
+          setTimeout(() => el.botSearch.focus(), 20);
+        }
+      });
+
+      function onSearchInput(val) {
+        state.searchQuery = val;
+        if (el.botSearch.value !== val) el.botSearch.value = val;
+        if (el.railSearch.value !== val) el.railSearch.value = val;
+        renderBotLists();
+      }
+      el.botSearch.addEventListener('input', (e) => onSearchInput(e.target.value));
+      el.railSearch.addEventListener('input', (e) => onSearchInput(e.target.value));
+
+      function onBotListClick(e) {
+        const btn = e.target.closest('[data-bot-id]');
+        if (btn) void selectBot(btn.getAttribute('data-bot-id'));
+      }
+      el.drawerList.addEventListener('click', onBotListClick);
+      el.railList.addEventListener('click', onBotListClick);
+
+      el.notifyBtn.addEventListener('click', async () => {
+        state.notifyOnReply = !state.notifyOnReply;
+        renderHeader();
+        await orca.plugin.request('gba.notify.set', { enabled: state.notifyOnReply }).catch(() => {});
+        showToast(state.notifyOnReply ? '已开启云端回复通知' : '已关闭云端回复通知');
+      });
+
+      function toggleStatusPop() {
+        state.statusPopOpen = !state.statusPopOpen;
+        renderStatusPop();
+      }
+      el.statusBtn.addEventListener('click', toggleStatusPop);
+      el.railCount.addEventListener('click', toggleStatusPop);
+      el.expandWideBtn.addEventListener('click', async () => {
+        const res = await orca.plugin.request('orca.openWorkbench', { botId: state.selectedBotId || undefined }).catch(() => null);
+        if (res && res.ok) showToast('已在主编辑区打开大屏工作台');
+        else showToast('请先在 Orca 中打开任意工作区');
+      });
+
+      el.statusPop.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-close-status-pop]')) {
+          state.statusPopOpen = false;
+          renderStatusPop();
+          return;
+        }
+        if (e.target.closest('[data-pop-sdk-login]')) {
+          state.statusPopOpen = false;
+          renderStatusPop();
+          await handleSdkLogin();
+          return;
+        }
+        if (e.target.closest('[data-pop-open-workbench]')) {
+          state.statusPopOpen = false;
+          renderStatusPop();
+          const res = await orca.plugin.request('orca.openWorkbench', { botId: state.selectedBotId || undefined }).catch(() => null);
+          if (res && res.ok) showToast('已在主编辑区打开大屏工作台');
+          return;
+        }
+        if (e.target.closest('[data-pop-launch-gba]')) {
+          state.statusPopOpen = false;
+          renderStatusPop();
+          if (state.gbaConnected) void orca.plugin.request('gba.openApp').catch(() => {});
+          else await handleLaunchGba();
+        }
+      });
+
+      el.personaBar.addEventListener('click', () => el.personaBar.classList.toggle('clamped'));
+      el.refreshBtn.addEventListener('click', () => void bootstrap());
+      el.openGbaBtn.addEventListener('click', () => void orca.plugin.request('gba.openApp').catch(() => {}));
+
+      // Presets bar events
+      el.presetsBar.addEventListener('click', async (e) => {
+        const delBtn = e.target.closest('[data-del-preset]');
+        if (delBtn) {
+          e.stopPropagation();
+          const bot = getSelectedBot();
+          if (!bot) return;
+          const id = delBtn.getAttribute('data-del-preset');
+          const next = getPresetsForBot(bot).filter((p) => p.id !== id);
+          state.presetsByBot[bot.id] = next;
+          renderPresetsBar();
+          await orca.plugin.request('gba.presets.save', { botId: bot.id, presets: next }).catch(() => {});
+          return;
+        }
+        if (e.target.closest('[data-open-preset-editor]')) {
+          el.presetEditor.classList.toggle('open');
+          if (el.presetEditor.classList.contains('open')) el.presetLabelInput.focus();
+          return;
+        }
+        const usePill = e.target.closest('[data-use-preset]');
+        if (usePill) {
+          const bot = getSelectedBot();
+          const id = usePill.getAttribute('data-use-preset');
+          const preset = getPresetsForBot(bot).find((p) => p.id === id);
+          if (preset) {
+            const cur = el.composerInput.value;
+            el.composerInput.value = cur ? preset.prefix + cur : preset.prefix;
+            el.composerInput.style.height = '44px';
+            el.composerInput.style.height = Math.min(el.composerInput.scrollHeight, 160) + 'px';
+            el.composerInput.focus();
+          }
+        }
+      });
+
+      el.presetCancelBtn.addEventListener('click', () => {
+        el.presetEditor.classList.remove('open');
+      });
+      el.presetSaveBtn.addEventListener('click', async () => {
+        const bot = getSelectedBot();
+        const label = el.presetLabelInput.value.trim();
+        const prefix = el.presetPrefixInput.value;
+        if (!bot || !label || !prefix.trim()) { showToast('请填写按钮名和指令前缀'); return; }
+        const next = [...getPresetsForBot(bot), { id: `p-${Date.now()}`, label, prefix }];
+        state.presetsByBot[bot.id] = next;
+        el.presetLabelInput.value = '';
+        el.presetPrefixInput.value = '';
+        el.presetEditor.classList.remove('open');
+        renderPresetsBar();
+        await orca.plugin.request('gba.presets.save', { botId: bot.id, presets: next }).catch(() => {});
+        showToast('已保存快捷指令');
+      });
+
+      // Multi-bot toggle & selection
+      el.multiToggleBtn.addEventListener('click', () => {
+        state.multiMode = !state.multiMode;
+        if (state.multiMode && state.selectedBotId) state.multiBotIds.add(state.selectedBotId);
+        renderMultiBar();
+      });
+      el.multiBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-toggle-multi-bot]');
+        if (!btn) return;
+        const id = btn.getAttribute('data-toggle-multi-bot');
+        if (state.multiBotIds.has(id)) {
+          if (state.multiBotIds.size > 1) state.multiBotIds.delete(id);
+        } else {
+          if (state.multiBotIds.size >= 6) { showToast('最多同时选 6 个 Bot'); return; }
+          state.multiBotIds.add(id);
+        }
+        renderMultiBar();
+      });
+
+      // Beginner-friendly "📎 带资料" picker
+      el.ctxBtn.addEventListener('click', async () => {
+        state.ctxPickerOpen = !state.ctxPickerOpen;
+        if (!state.ctxPickerOpen) {
+          renderCtxPicker();
+          return;
+        }
+        state.ctxPickerLoading = true;
+        state.ctxFileQuery = '';
+        renderCtxPicker();
+        try {
+          state.ctxPickerData = await orca.plugin.request('orca.contextPicker');
+        } catch {
+          state.ctxPickerData = { recentBots: [], focusedProject: null, recentFiles: [] };
+          showToast('读取可带入资料失败');
+        } finally {
+          state.ctxPickerLoading = false;
+          renderCtxPicker();
+        }
+      });
+
+      el.ctxPicker.addEventListener('input', (e) => {
+        if (e.target && e.target.id === 'ctxFileSearch') {
+          state.ctxFileQuery = e.target.value;
+          const pos = e.target.selectionStart;
+          renderCtxPicker();
+          const inp = document.getElementById('ctxFileSearch');
+          if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+        }
+      });
+
+      function addManualPathFromPicker() {
+        const inp = document.getElementById('ctxManualPath');
+        if (!inp) return;
+        const p = inp.value.trim().replace(/^['"]|['"]$/g, '');
+        if (!p) return;
+        if (!state.files.includes(p)) state.files.push(p);
+        inp.value = '';
+        renderAttachments();
+        showToast('已挂上文件');
+      }
+
+      el.ctxPicker.addEventListener('keydown', (e) => {
+        if (e.target && e.target.id === 'ctxManualPath' && e.key === 'Enter') {
+          e.preventDefault();
+          addManualPathFromPicker();
+        }
+      });
+
+      el.ctxPicker.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-close-ctx-picker]')) {
+          state.ctxPickerOpen = false;
+          renderCtxPicker();
+          return;
+        }
+        if (e.target.closest('[data-add-manual-path]')) {
+          addManualPathFromPicker();
+          return;
+        }
+
+        const data = state.ctxPickerData;
+        if (e.target.closest('[data-pick-project]') && data && data.focusedProject) {
+          const p = data.focusedProject;
+          try {
+            const resolved = await orca.plugin.request('orca.resolveContext', {
+              kind: 'project',
+              workspaceId: p.workspaceId,
+              name: p.name,
+              branch: p.branch,
+              path: p.path,
+            });
+            if (resolved && resolved.ok) {
+              state.contextItems.push({
+                id: `ctx-${Date.now()}`,
+                label: resolved.label,
+                inlineText: resolved.inlineText,
+                attachmentPath: resolved.attachmentPath || '',
+              });
+              state.ctxPickerOpen = false;
+              renderCtxPicker();
+              renderAttachments();
+              showToast(`已带上「${p.name}」`);
+              el.composerInput.focus();
+            }
+          } catch {
+            showToast('打包项目资料失败');
+          }
+          return;
+        }
+
+        const botBtn = e.target.closest('[data-pick-bot]');
+        if (botBtn && data && Array.isArray(data.recentBots)) {
+          const item = data.recentBots[Number(botBtn.getAttribute('data-pick-bot'))];
+          if (!item) return;
+          try {
+            const resolved = await orca.plugin.request('orca.resolveContext', {
+              kind: 'bot',
+              name: item.name,
+              lastAsked: item.lastAsked,
+              lastSaid: item.lastSaid,
+            });
+            if (resolved && resolved.ok) {
+              state.contextItems.push({
+                id: `ctx-${Date.now()}`,
+                label: resolved.label,
+                inlineText: resolved.inlineText,
+                attachmentPath: resolved.attachmentPath || '',
+              });
+              state.ctxPickerOpen = false;
+              renderCtxPicker();
+              renderAttachments();
+              showToast(`已带上「${item.name}」刚才的回复`);
+              el.composerInput.focus();
+            }
+          } catch {
+            showToast('打包 Bot 对话失败');
+          }
+          return;
+        }
+
+        const fileBtn = e.target.closest('[data-pick-file]');
+        if (fileBtn) {
+          const fullPath = fileBtn.getAttribute('data-pick-file');
+          const name = fileBtn.getAttribute('data-pick-file-name') || '文件';
+          if (fullPath && !state.files.includes(fullPath)) {
+            state.files.push(fullPath);
+            renderAttachments();
+            showToast(`已挂上 ${name}`);
+          }
+          state.ctxPickerOpen = false;
+          renderCtxPicker();
+          el.composerInput.focus();
+        }
+      });
+
+      el.attachments.addEventListener('click', (e) => {
+        const rmCtx = e.target.closest('[data-rm-ctx]');
+        if (rmCtx) {
+          state.contextItems.splice(Number(rmCtx.getAttribute('data-rm-ctx')), 1);
+          renderAttachments();
+          return;
+        }
+        const btn = e.target.closest('[data-rm-file]');
+        if (!btn) return;
+        state.files.splice(Number(btn.getAttribute('data-rm-file')), 1);
+        renderAttachments();
+      });
+
+      el.modeToggleBtn.addEventListener('click', () => {
+        state.composeMode = !state.composeMode;
+        el.modeToggleBtn.textContent = state.composeMode ? '仅草稿' : '直发';
+        el.modeToggleBtn.classList.toggle('active', state.composeMode);
+        renderMultiBar();
+      });
+
+      el.composerInput.addEventListener('input', () => {
+        el.composerInput.style.height = '44px';
+        el.composerInput.style.height = Math.min(el.composerInput.scrollHeight, 160) + 'px';
+      });
+      el.composerInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          void sendMessage();
+        }
+      });
+      el.sendBtn.addEventListener('click', () => void sendMessage());
+
+      el.messages.addEventListener('input', (e) => {
+        if (e.target && e.target.id === 'dispatchPromptInput') {
+          state.dispatchDraft = e.target.value;
+        }
+      });
+
+      el.messages.addEventListener('click', async (e) => {
+        const link = e.target.closest('a[data-href]');
+        if (link) {
+          e.preventDefault();
+          const url = link.getAttribute('data-href');
+          if (url && /^https?:\/\//i.test(url) && orca.shell && orca.shell.openExternal) void orca.shell.openExternal(url);
+          return;
+        }
+
+        if (e.target.closest('[data-load-older]')) {
+          const bot = getSelectedBot();
+          const pg = bot && state.paginationByBot.get(bot.id);
+          if (bot && pg && pg.oldestSeq && !pg.loadingMore) {
+            pg.loadingMore = true;
+            renderMessages(false);
+            await loadHistory(bot, false, false, pg.oldestSeq);
+          }
+          return;
+        }
+
+        if (e.target.closest('[data-toggle-dispatch-adv]')) {
+          state.dispatchAdvancedOpen = !state.dispatchAdvancedOpen;
+          renderMessages(false);
+          return;
+        }
+
+        const quickBotBtn = e.target.closest('[data-quick-bot-id]');
+        if (quickBotBtn) {
+          const botId = quickBotBtn.getAttribute('data-quick-bot-id');
+          const worktreeId = quickBotBtn.getAttribute('data-quick-bot-wt') || '';
+          const path = quickBotBtn.getAttribute('data-quick-bot-path') || '';
+          const agent = quickBotBtn.getAttribute('data-quick-bot-agent') || 'antigravity';
+          const botName = quickBotBtn.getAttribute('data-quick-bot-name') || 'Bot';
+          const prompt = state.dispatchDraft.trim();
+          if (!botId || !prompt) return;
+          state.dispatchBusy = true;
+          renderMessages(false);
+          try {
+            await orca.plugin.request('orca.sendToBot', { botId, worktreeId, path, agent, text: prompt });
+            state.dispatchKey = null;
+            state.dispatchAdvancedOpen = false;
+            showToast(`已交给「${botName}」处理`);
+          } catch {
+            showToast('派发失败，请重试');
+          } finally {
+            state.dispatchBusy = false;
+            renderMessages(false);
+          }
+          return;
+        }
+
+        const quickWsBtn = e.target.closest('[data-quick-ws-id]');
+        if (quickWsBtn) {
+          const workspaceId = quickWsBtn.getAttribute('data-quick-ws-id');
+          const workspacePath = quickWsBtn.getAttribute('data-quick-ws-path') || '';
+          const wsName = quickWsBtn.getAttribute('data-quick-ws-name') || '当前项目';
+          const prompt = state.dispatchDraft.trim();
+          if (!workspaceId || !prompt) return;
+          state.dispatchBusy = true;
+          renderMessages(false);
+          try {
+            const preferredAgent =
+              (state.dispatchTargets && state.dispatchTargets.orcaBots && state.dispatchTargets.orcaBots[0] && state.dispatchTargets.orcaBots[0].agent) ||
+              (state.dispatchTargets && state.dispatchTargets.liveAgents && (state.dispatchTargets.liveAgents.find((a) => a.agent && a.agent !== 'terminal') || {}).agent) ||
+              'claude';
+            await orca.plugin.request('orca.launchAgent', { workspaceId, workspacePath, agent: preferredAgent, prompt, surface: 'chat' });
+            state.dispatchKey = null;
+            state.dispatchAdvancedOpen = false;
+            showToast(`已在「${wsName}」新开对话执行`);
+          } catch {
+            showToast('启动失败，请重试');
+          } finally {
+            state.dispatchBusy = false;
+            renderMessages(false);
+          }
+          return;
+        }
+
+        if (e.target.closest('[data-open-gba]')) {
+          void orca.plugin.request('gba.openApp').catch(() => {});
+          return;
+        }
+
+        const copyMultiBtn = e.target.closest('[data-copy-text-key]');
+        if (copyMultiBtn) {
+          const rid = copyMultiBtn.getAttribute('data-copy-text-key');
+          const botId = copyMultiBtn.getAttribute('data-copy-bot-id');
+          const txt = findReplyText(rid, -1, botId);
+          if (txt && navigator.clipboard) {
+            await navigator.clipboard.writeText(txt).catch(() => {});
+            showToast('已复制回复');
+          }
+          return;
+        }
+
+        const copyBtn = e.target.closest('[data-copy-receipt]');
+        if (copyBtn) {
+          const txt = findReplyText(copyBtn.getAttribute('data-copy-receipt'), Number(copyBtn.getAttribute('data-copy-idx')));
+          if (txt && navigator.clipboard) {
+            await navigator.clipboard.writeText(txt).catch(() => {});
+            showToast('已复制回复');
+          }
+          return;
+        }
+
+        const saveBtn = e.target.closest('[data-save-md]');
+        if (saveBtn) {
+          const botId = saveBtn.getAttribute('data-save-bot') || state.selectedBotId;
+          const txt = findReplyText(saveBtn.getAttribute('data-save-md'), Number(saveBtn.getAttribute('data-save-idx')), botId);
+          const bot = getBotById(botId) || getSelectedBot();
+          if (txt && orca.files && orca.files.saveAs) {
+            const safeName = (bot ? bot.name : 'grok-bot').replace(/[\\/:*?"<>|]/g, '_') + '.md';
+            const res = await orca.files.saveAs({ suggestedName: safeName, mimeType: 'text/markdown', data: txt }).catch(() => null);
+            if (res && res.status === 'saved') showToast('已保存 Markdown');
+          }
+          return;
+        }
+
+        const openDispatchBtn = e.target.closest('[data-open-dispatch]');
+        if (openDispatchBtn) {
+          const rid = openDispatchBtn.getAttribute('data-open-dispatch');
+          const idx = Number(openDispatchBtn.getAttribute('data-dispatch-idx'));
+          const prefix = openDispatchBtn.getAttribute('data-dispatch-prefix');
+          const botId = openDispatchBtn.getAttribute('data-dispatch-bot') || state.selectedBotId;
+          const key = prefix ? `${prefix}:${rid}:${idx}` : `${rid}:${idx}`;
+          if (state.dispatchKey === key) {
+            state.dispatchKey = null;
+            renderMessages(false);
+            return;
+          }
+          const bot = getBotById(botId) || getSelectedBot();
+          const txt = findReplyText(rid, prefix ? -1 : idx, botId);
+          state.dispatchKey = key;
+          state.dispatchDraft = `以下是云端 Grok Bot「${bot ? bot.name : 'Grok Bot'}」给出的内容，请据此执行：\n\n${txt}`;
+          state.dispatchLoading = true;
+          renderMessages(false);
+          try {
+            state.dispatchTargets = await orca.plugin.request('orca.targets');
+          } catch {
+            state.dispatchTargets = { orcaBots: [], liveAgents: [], workspaces: [] };
+            showToast('读取 Orca 工作区失败');
+          } finally {
+            state.dispatchLoading = false;
+            renderMessages(false);
+          }
+          return;
+        }
+
+        if (e.target.closest('[data-close-dispatch]')) {
+          state.dispatchKey = null;
+          renderMessages(false);
+          return;
+        }
+
+        if (e.target.closest('[data-exec-send-bot]')) {
+          const sel = document.getElementById('dispatchBotSelect');
+          const opt = sel && sel.selectedOptions[0];
+          const botId = sel ? sel.value : '';
+          const botName = opt ? opt.textContent : 'Orca Bot';
+          const worktreeId = opt ? opt.getAttribute('data-bot-wt') || '' : '';
+          const path = opt ? opt.getAttribute('data-bot-path') || '' : '';
+          const agent = opt ? opt.getAttribute('data-bot-agent') || 'antigravity' : 'antigravity';
+          const prompt = state.dispatchDraft.trim();
+          if (!botId || !prompt) return;
+          state.dispatchBusy = true;
+          renderMessages(false);
+          try {
+            await orca.plugin.request('orca.sendToBot', { botId, worktreeId, path, agent, text: prompt });
+            state.dispatchKey = null;
+            showToast(`已在 ${botName} 中开启对话`);
+          } catch (err) {
+            showToast('派发失败：' + (err?.code || '请重试'));
+          } finally {
+            state.dispatchBusy = false;
+            renderMessages(false);
+          }
+          return;
+        }
+
+        if (e.target.closest('[data-exec-send-term]')) {
+          const sel = document.getElementById('dispatchTerminalSelect');
+          const terminalId = sel ? sel.value : '';
+          const prompt = state.dispatchDraft.trim();
+          if (!terminalId || !prompt) return;
+          state.dispatchBusy = true;
+          renderMessages(false);
+          try {
+            await orca.plugin.request('orca.sendToTerminal', { terminalId, text: prompt });
+            state.dispatchKey = null;
+            showToast('已派发到选中的终端');
+          } catch (err) {
+            showToast('派发失败：' + (err?.code || '请重试'));
+          } finally {
+            state.dispatchBusy = false;
+            renderMessages(false);
+          }
+          return;
+        }
+
+        if (e.target.closest('[data-exec-launch-agent]')) {
+          const wsSel = document.getElementById('dispatchWsSelect');
+          const agSel = document.getElementById('dispatchAgentSelect');
+          const workspaceId = wsSel ? wsSel.value : '';
+          const workspacePath = wsSel && wsSel.selectedOptions[0] ? wsSel.selectedOptions[0].getAttribute('data-ws-path') || '' : '';
+          const agent = agSel ? agSel.value : 'antigravity';
+          const prompt = state.dispatchDraft.trim();
+          if (!workspaceId || !agent) return;
+          state.dispatchBusy = true;
+          renderMessages(false);
+          try {
+            await orca.plugin.request('orca.launchAgent', { workspaceId, workspacePath, agent, prompt, surface: 'chat' });
+            state.dispatchKey = null;
+            showToast(`已以 Chat 模式启动 ${agent}`);
+          } catch (err) {
+            showToast('启动 Agent 失败：' + (err?.code || '请重试'));
+          } finally {
+            state.dispatchBusy = false;
+            renderMessages(false);
+          }
+          return;
+        }
+
+        const pollBtn = e.target.closest('[data-poll-receipt]');
+        if (pollBtn) {
+          const rid = pollBtn.getAttribute('data-poll-receipt');
+          pollBtn.disabled = true;
+          try {
+            const res = await orca.plugin.request('gba.pollReceipt', { receiptId: rid });
+            if (res && res.receipt) {
+              if (res.receipt.replies && res.receipt.replies.length > 0) {
+                state.pendingIds.delete(rid);
+                state.timedOutIds.delete(rid);
+              }
+              upsertReceipt(res.receipt);
+              renderMessages(true);
+            }
+          } finally {
+            pollBtn.disabled = false;
+          }
+        }
+      });
+
+      void bootstrap();
+    })();
+  </script>
+</body>
+</html>
