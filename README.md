@@ -1,8 +1,11 @@
-# Grok Bot for Orca
+# Grok Bot for Orca & Mirasim
 
-> 把你云端所有的 **Grok Bot** 直接搬进 [Orca](https://www.onorca.dev) 里聊天与干活 —— 零中转、保留云端记忆与沙盒，支持侧边栏常驻、双栏大屏工作台、全端历史同步、Orca 双向联动与内置 MCP Server。
+> 把你云端所有的 **Grok Bot** 直接搬进 [Orca](https://www.onorca.dev) 和 [Mirasim](https://mirasim.ai) 里聊天与干活 —— 零中转、保留云端记忆与沙盒，支持侧边栏常驻、双栏大屏工作台、全端历史同步、双向联动与共享 MCP Server。
 >
-> Bring all your cloud **Grok Bots** directly into Orca with zero LLM middleman: dual-engine (`grok-bot-sdk` direct + Grok Bot Anywhere fallback), sidebar & full-width workbench, full cross-device cloud history, real-time SSE replies, one-click Orca dispatch, and a built-in MCP server.
+> Bring all your cloud **Grok Bots** directly into **Orca** and **Mirasim** with zero LLM middleman: dual-engine (`grok-bot-sdk` direct + Grok Bot Anywhere fallback), sidebar & full-width workbench, full cross-device cloud history, one-click agent dispatch, and a shared built-in MCP server.
+
+- **Orca 插件**：见下方说明（支持真 SSE 实时推送、截图粘贴/文件拖拽走 GBA 兜底、Git diff 带资料）
+- **Mirasim 原生空间应用 + 全局 MCP**：详见 [**`mirasim/README.md`**](./mirasim/README.md)（支持右侧栏原生应用、双栏展开、`@应用` 8 个对话工具、跨端同步与一键派发 Mirasim 会话）
 
 ---
 
@@ -56,6 +59,31 @@ orca plugin install ./grok-bot-orca-plugin
 1. 在 Orca 右侧边栏点击 **Grok Bot** 图标（或按 `Cmd+Shift+G`）。
 2. 点击 **「登录 Grok Bot SDK（推荐）」**，在浏览器完成一次授权登录，即可直接与所有云端 Bot 对话。
 3. **可选**：如果你需要向云端 Bot **发送本地图片/文件** 或 **创建草稿**，安装并登录 [Grok Bot Anywhere](https://github.com/RongleCat) 桌面端即可（未打开时插件会自动在后台拉起）。
+
+---
+
+## Mirasim 支持 / Mirasim Support
+
+本仓库同时提供 **Mirasim 原生空间应用（`kind: "app"`）** 与共享的全局 **`grok-bot` MCP Server**，位于 [`mirasim/`](./mirasim/) 目录，与 Orca 版复用同一套 `src/vendor/grok-bot-sdk` 与 `src/mcp-server.mjs`：
+
+```bash
+git clone https://github.com/WoYun520/grok-bot-orca-plugin.git
+cd grok-bot-orca-plugin
+./mirasim/install.sh
+node mirasim/login.mjs          # 首次浏览器授权（已装过 Orca 版可加 --import-existing）
+```
+
+| 能力 | Orca 插件 | Mirasim 原生空间应用 + MCP |
+|---|---|---|
+| 侧栏面板 & 双栏宽屏工作台 | ✅ 右侧栏 + `.grokchat` 双栏 + `Cmd+Shift+G` | ✅ 右侧栏「应用」+ 一键双栏展开 + `⌘K` |
+| 云端直连 & 全端完整历史 | ✅ `grok-bot-sdk` 直连 + 向上翻页 | ✅ `functions.js` 直连 + 向上翻页 |
+| 实时状态与回复更新 | ✅ 原生 SSE 长连接推送 | ✅ 两档自适应轮询（隐藏自动停表） |
+| 多 Bot 并行对比 & 快捷指令 | ✅ 最多 6 个 Bot + 每 Bot 胶囊 | ✅ 最多 6 个 Bot + 每 Bot 胶囊 |
+| 带资料 & 派发给本地 Agent | ✅ Git diff / 项目文件 / Bot 回复 → Orca Chat/终端 | ✅ 空间事项资料 → 派发 Mirasim 会话 / 转事项 / 存 MD |
+| 粘贴截图 / 本地文件附件 | ✅ 自动走本机 GBA 通道 | 🟡 通过共享 `grok-bot` MCP Server（走本机 GBA） |
+| 独有扩展能力 | 状态栏未读角标、系统通知 | `@应用[Grok Bot]` 8 个对话工具、手机/网页端空间同步 |
+
+完整安装、权限说明与 Clash/Fake-IP 排障详见 [**`mirasim/README.md`**](./mirasim/README.md)。
 
 ---
 

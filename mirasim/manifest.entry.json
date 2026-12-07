@@ -1,0 +1,111 @@
+{
+  "id": "grok-bot",
+  "kind": "app",
+  "title": "Grok Bot",
+  "summary": "云端 Grok Bot 侧栏与双栏对话工作台：查状态、翻云端历史、多 Bot 并行对比、带事项资料与一键派发 Mirasim 会话",
+  "icon": "GB",
+  "color": "blue",
+  "ui": {
+    "root": "apps/grok-bot",
+    "entry": "index.html",
+    "minWidth": 400
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "items:read",
+    "items:write",
+    "files:write",
+    "agents:run"
+  ],
+  "functions": {
+    "entry": "apps/grok-bot/functions.js",
+    "net": ["api2.cursor.sh"],
+    "secrets": ["GROK_BOT_ACCESS_TOKEN"],
+    "timeoutSec": 90
+  },
+  "commands": [
+    { "id": "open-chat", "title": "Grok Bot：打开云端对话" },
+    { "id": "multi-send", "title": "Grok Bot：多 Bot 并行对比" },
+    { "id": "expand-workbench", "title": "Grok Bot：展开双栏宽屏工作台" }
+  ],
+  "tools": [
+    {
+      "run": "status",
+      "description": "检查 Grok Bot 云端密钥配置与当前登录账号状态。不确定是否已连接时先调",
+      "args": {},
+      "returns": "{configured, connected, email, userId, error}"
+    },
+    {
+      "run": "listBots",
+      "description": "搜索并列出所有云端 Grok Bot 及其运行状态、未读数和最近消息摘要。需要查找 Bot ID 或浏览 Bot 列表时调",
+      "args": {
+        "query": { "type": "string", "description": "按名称、简介或 ID 模糊搜索，可选" },
+        "limit": { "type": "number", "description": "最多返回条数（1-200，默认 100）" }
+      },
+      "returns": "{total, totalUnread, bots: [{id, name, title, description, isRunning, unreadCount, lastMessagePreview}]}"
+    },
+    {
+      "run": "getHistory",
+      "description": "读取指定云端 Grok Bot 的完整云端聊天历史（含各端记录），支持 beforeSeq 向前翻页",
+      "args": {
+        "botId": { "type": "string", "description": "目标 Grok Bot ID", "required": true },
+        "sessionId": { "type": "string", "description": "可选会话 ID，默认主会话" },
+        "limit": { "type": "number", "description": "拉取原始条目数（1-200，默认 60）" },
+        "beforeSeq": { "type": "string", "description": "向前翻页游标，填上一次返回的 oldestSeq" }
+      },
+      "returns": "{botId, oldestSeq, hasMore, isRunning, turns: [{id, text, createdAt, replies}]}"
+    },
+    {
+      "run": "sendMessage",
+      "description": "向指定云端 Grok Bot 发送一条消息（立即返回，不等待回复）。仅在用户明确要求发送消息时调",
+      "args": {
+        "botId": { "type": "string", "description": "目标 Grok Bot ID", "required": true },
+        "text": { "type": "string", "description": "要发送的消息正文", "required": true },
+        "sessionId": { "type": "string", "description": "可选会话 ID" }
+      },
+      "returns": "{botId, messageId, delivery, dispatched, sentAtMs}",
+      "writes": true
+    },
+    {
+      "run": "askBot",
+      "description": "向指定云端 Grok Bot 提问并轮询等待其回复。用户明确要向某个云端 Bot 咨询并拿到回答时调",
+      "args": {
+        "botId": { "type": "string", "description": "目标 Grok Bot ID", "required": true },
+        "text": { "type": "string", "description": "提问内容", "required": true },
+        "sessionId": { "type": "string", "description": "可选会话 ID" },
+        "waitSeconds": { "type": "number", "description": "最长等待秒数（5-75，默认 45）" }
+      },
+      "returns": "{botId, messageId, completed, isRunning, reply, note}",
+      "writes": true
+    },
+    {
+      "run": "broadcast",
+      "description": "将同一个问题同时群发给最多 6 个云端 Grok Bot 进行对比。仅在用户明确要求多 Bot 群发时调",
+      "args": {
+        "botIds": { "type": "array", "description": "目标 Bot ID 数组（最多 6 个）", "required": true },
+        "text": { "type": "string", "description": "群发问题正文", "required": true }
+      },
+      "returns": "{sentCount, results: [{botId, ok, messageId, delivery, error}]}",
+      "writes": true
+    },
+    {
+      "run": "listFiles",
+      "description": "查看指定云端 Grok Bot 沙盒内的文件列表",
+      "args": {
+        "botId": { "type": "string", "description": "目标 Grok Bot ID", "required": true },
+        "pageToken": { "type": "string", "description": "分页 token，可选" }
+      },
+      "returns": "{botId, totalBytes, nextPageToken, files: [{name, path, sizeBytes, contentType}]}"
+    },
+    {
+      "run": "listSkills",
+      "description": "查看指定云端 Grok Bot 已配置的云端技能列表",
+      "args": {
+        "botId": { "type": "string", "description": "目标 Grok Bot ID", "required": true }
+      },
+      "returns": "{botId, count, skills: [{id, name, description, source}]}"
+    }
+  ],
+  "audience": { "to": "members" }
+}
