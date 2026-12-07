@@ -12,7 +12,7 @@ const execFileAsync = promisify(execFile)
 
 const SERVER_INFO = {
   name: 'grok-bot',
-  version: '0.5.2',
+  version: '0.5.3',
 }
 
 const SDK_CREDENTIALS_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'credentials.json')

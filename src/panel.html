@@ -2090,26 +2090,39 @@
         const ab = await file.arrayBuffer();
         const bytes = new Uint8Array(ab);
         if (bytes.length === 0) throw new Error('EMPTY_FILE');
-        // 96 KiB raw binary -> 128 KiB base64 (safely under Orca's 256 KiB IPC frame limit)
-        const CHUNK_BYTES = 96 * 1024;
-        const totalChunks = Math.max(1, Math.ceil(bytes.length / CHUNK_BYTES));
-        let uploadId = undefined;
-        let lastRes = null;
-        for (let i = 0; i < totalChunks; i++) {
-          const slice = bytes.subarray(i * CHUNK_BYTES, Math.min(bytes.length, (i + 1) * CHUNK_BYTES));
-          const req = {
-            filename: name,
-            base64: bytesToBase64(slice),
-          };
-          if (totalChunks > 1) {
-            req.chunkIndex = i;
-            req.totalChunks = totalChunks;
-            if (uploadId) req.uploadId = uploadId;
+        // Start at 36 KiB raw (48 KiB base64, safely under 64 KiB IPC limit) and adaptively shrink if too_large
+        const chunkSizes = [36 * 1024, 18 * 1024, 9 * 1024];
+        for (let sIdx = 0; sIdx < chunkSizes.length; sIdx++) {
+          const CHUNK_BYTES = chunkSizes[sIdx];
+          const totalChunks = Math.max(1, Math.ceil(bytes.length / CHUNK_BYTES));
+          let uploadId = undefined;
+          let lastRes = null;
+          let hitTooLarge = false;
+          for (let i = 0; i < totalChunks; i++) {
+            const slice = bytes.subarray(i * CHUNK_BYTES, Math.min(bytes.length, (i + 1) * CHUNK_BYTES));
+            const req = {
+              filename: name,
+              base64: bytesToBase64(slice),
+            };
+            if (totalChunks > 1) {
+              req.chunkIndex = i;
+              req.totalChunks = totalChunks;
+              if (uploadId) req.uploadId = uploadId;
+            }
+            try {
+              lastRes = await orca.plugin.request('gba.stageAttachment', req);
+            } catch (err) {
+              if (err && err.code === 'too_large' && i === 0 && sIdx < chunkSizes.length - 1) {
+                hitTooLarge = true;
+                break;
+              }
+              throw err;
+            }
+            if (lastRes && lastRes.uploadId) uploadId = lastRes.uploadId;
           }
-          lastRes = await orca.plugin.request('gba.stageAttachment', req);
-          if (lastRes && lastRes.uploadId) uploadId = lastRes.uploadId;
+          if (!hitTooLarge) return lastRes;
         }
-        return lastRes;
+        throw new Error('too_large');
       }
 
       async function stageDroppedOrPastedFiles(fileList) {
@@ -2376,7 +2389,23 @@
         }
         if (imageFiles.length > 0) {
           e.preventDefault();
-          void stageDroppedOrPastedFiles(imageFiles);
+          void (async () => {
+            // Fast 0-byte native clipboard read on macOS for pasted images (instant, zero IPC size limit)
+            if (imageFiles.length === 1 && String(imageFiles[0].type || '').startsWith('image/')) {
+              try {
+                const clip = await orca.plugin.request('gba.stageClipboardImage');
+                if (clip && clip.ok && clip.path) {
+                  if (!state.files.includes(clip.path)) state.files.push(clip.path);
+                  renderAttachments();
+                  showToast('已粘贴截图');
+                  return;
+                }
+              } catch {
+                // fall through to universal adaptive chunk upload
+              }
+            }
+            await stageDroppedOrPastedFiles(imageFiles);
+          })();
         }
       });
 

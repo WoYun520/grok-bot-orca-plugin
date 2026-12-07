@@ -182,6 +182,9 @@ declare module 'orca' {
       }
       output: { path: string; size: number; uploadId?: string }
     }
+    'gba.stageClipboardImage': {
+      output: { ok: boolean; path?: string; size?: number }
+    }
     'gba.pollReceipt': {
       input: { receiptId: string }
       output: { receipt: GrokReceipt | null }

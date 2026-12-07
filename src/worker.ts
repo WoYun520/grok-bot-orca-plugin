@@ -937,6 +937,49 @@ export function registerWorkerHandlers(
     return { path: entry.path, size: entry.size, uploadId }
   })
 
+  // Zero-IPC native macOS clipboard image extractor (instant, immune to IPC size/rate limits)
+  orca.panels.handle('gba.stageClipboardImage', async () => {
+    if (process.platform !== 'darwin') return { ok: false }
+    try {
+      const dir = join(tmpdir(), 'orca-grok-bot-uploads')
+      await mkdir(dir, { recursive: true })
+      const fullPath = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 7)}-clipboard.png`)
+      const jxa = [
+        'ObjC.import("AppKit");',
+        'ObjC.import("Foundation");',
+        'function run(argv) {',
+        '  const outPath = argv[0];',
+        '  const pb = $.NSPasteboard.generalPasteboard;',
+        '  let data = pb.dataForType("public.png");',
+        '  if (!data || data.isNil()) {',
+        '    const tiff = pb.dataForType("public.tiff");',
+        '    if (tiff && !tiff.isNil()) {',
+        '      const rep = $.NSBitmapImageRep.imageRepWithData(tiff);',
+        '      if (rep && !rep.isNil()) {',
+        '        data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));',
+        '      }',
+        '    }',
+        '  }',
+        '  if (!data || data.isNil()) return "NO_IMAGE";',
+        '  if (Number(data.length) > ' + String(MAX_STAGE_BYTES) + ') return "TOO_LARGE";',
+        '  data.writeToFileAtomically(outPath, true);',
+        '  return "SAVED:" + String(data.length);',
+        '}',
+      ].join('\n')
+      const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', jxa, '--', fullPath], {
+        timeout: 8000,
+      })
+      const out = String(stdout || '').trim()
+      if (out.startsWith('SAVED:') && existsSync(fullPath)) {
+        const size = Number(out.slice(6)) || (await stat(fullPath)).size
+        return { ok: true, path: fullPath, size }
+      }
+      return { ok: false }
+    } catch {
+      return { ok: false }
+    }
+  })
+
   orca.panels.handle('orca.openWorkbench', async (input) => {
     const dir = join(homedir(), '.config', 'orca-grok-bot-sdk')
     const filePath = join(dir, 'workbench.grokchat')

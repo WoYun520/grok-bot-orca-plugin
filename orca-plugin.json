@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "grok-bot-direct",
   "name": "Grok Bot",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Dual-engine (grok-bot-sdk direct + GBA fallback) sidebar panel, full-width workbench tab, full cloud history, real-time SSE replies, one-click Orca dispatch, and built-in MCP server.",
   "author": {
     "name": "WoYun520",
