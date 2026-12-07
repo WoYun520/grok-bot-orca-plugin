@@ -863,6 +863,32 @@ export function registerWorkerHandlers(
 
   const stagedUploads = new Map<string, { path: string; size: number; createdAt: number }>()
 
+  // Compress oversized macOS Retina PNG screenshots (>500 KiB) to sharp 1920px JPEG for 5-10x faster upload & cloud OCR
+  async function optimizeScreenshotIfNeeded(filePath: string, size: number): Promise<{ path: string; size: number }> {
+    if (process.platform !== 'darwin' || size <= 500 * 1024 || !/\.png$/i.test(filePath)) {
+      return { path: filePath, size }
+    }
+    const jpgPath = filePath.replace(/\.png$/i, '.jpg')
+    try {
+      await execFileAsync(
+        'sips',
+        ['-Z', '1920', '-s', 'format', 'jpeg', '-s', 'formatOptions', '85', filePath, '--out', jpgPath],
+        { timeout: 6000 }
+      )
+      if (existsSync(jpgPath)) {
+        const st = await stat(jpgPath)
+        if (st.size > 0 && st.size < size * 0.85) {
+          void unlink(filePath).catch(() => {})
+          return { path: jpgPath, size: st.size }
+        }
+        void unlink(jpgPath).catch(() => {})
+      }
+    } catch {
+      void unlink(jpgPath).catch(() => {})
+    }
+    return { path: filePath, size }
+  }
+
   orca.panels.handle('gba.stageAttachment', async ({ filename, base64, uploadId, chunkIndex, totalChunks }) => {
     const cleanB64 = String(base64 || '').replace(/^data:[^;]+;base64,/, '')
     if (!cleanB64) {
@@ -895,7 +921,7 @@ export function registerWorkerHandlers(
       await mkdir(dir, { recursive: true })
       const fullPath = join(dir, `${now}-${Math.random().toString(36).slice(2, 7)}-${safeName}`)
       await writeFile(fullPath, buf)
-      return { path: fullPath, size: buf.length }
+      return optimizeScreenshotIfNeeded(fullPath, buf.length)
     }
 
     // Multi-chunk streaming path (stays well under Orca's 256 KiB IPC frame limit)
@@ -932,7 +958,7 @@ export function registerWorkerHandlers(
     entry.size += buf.length
     if (idx >= total - 1) {
       stagedUploads.delete(uploadId!)
-      return { path: entry.path, size: entry.size }
+      return optimizeScreenshotIfNeeded(entry.path, entry.size)
     }
     return { path: entry.path, size: entry.size, uploadId }
   })
@@ -971,8 +997,9 @@ export function registerWorkerHandlers(
       })
       const out = String(stdout || '').trim()
       if (out.startsWith('SAVED:') && existsSync(fullPath)) {
-        const size = Number(out.slice(6)) || (await stat(fullPath)).size
-        return { ok: true, path: fullPath, size }
+        const rawSize = Number(out.slice(6)) || (await stat(fullPath)).size
+        const opt = await optimizeScreenshotIfNeeded(fullPath, rawSize)
+        return { ok: true, path: opt.path, size: opt.size }
       }
       return { ok: false }
     } catch {
@@ -1148,8 +1175,25 @@ export function registerWorkerHandlers(
     const rawReceipt = res.data?.result?.receipt || res.data?.result
     const receipt = normalizeReceipt(rawReceipt)
 
-    if (!compose && receipt.id && receipt.status !== 'unconfirmed' && receipt.replies.length === 0) {
-      startBackgroundWait(receipt.id)
+    if (!compose && receipt.id && receipt.status !== 'unconfirmed') {
+      if (receipt.replies.length === 0) {
+        startBackgroundWait(receipt.id)
+      }
+      // Also keep SDK SSE live push active after GBA attachment sends so delayed cloud image-reading replies push instantly
+      const liveSdk = await sdkManager.getClient().catch(() => null)
+      if (liveSdk) {
+        const sid = sessionId ?? botSessionById.get(botId) ?? ''
+        ensureSdkWatch(liveSdk, botId, sid)
+        for (const waitMs of [Math.min(10000, timing.waitTimeoutMs), Math.min(25000, timing.waitTimeoutMs)]) {
+          const t = setTimeout(() => {
+            activeTimers.delete(t)
+            if (isShuttingDown) return
+            void syncAndPushSdkHistory(liveSdk, botId, sid).catch(() => {})
+          }, waitMs)
+          t.unref?.()
+          activeTimers.add(t)
+        }
+      }
     }
     return { receipt, engine: 'gba' }
   }
