@@ -30,35 +30,41 @@
 
 需要 **Mirasim 桌面端（已启动）** 与 **Node.js `>= 20`**。
 
-### 第 1 步：克隆仓库并运行一键安装脚本
+### 一句话极速安装（推荐）
+
+自动拉取仓库到 `~/.mirasim/extensions/grok-bot`、安装空间应用、注册全局 `grok-bot` MCP，并打开浏览器完成一次授权写入密钥：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/WoYun520/grok-bot-orca-plugin/main/mirasim/install.sh | bash -s -- --login
+```
+
+如果这台电脑已经登录过 Orca 版插件，直接复用已有凭证即可（免重新登录）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/WoYun520/grok-bot-orca-plugin/main/mirasim/install.sh | bash -s -- --login --import-existing
+```
+
+### 手动分步安装（或本地二次开发）
 
 ```bash
 git clone https://github.com/WoYun520/grok-bot-orca-plugin.git
 cd grok-bot-orca-plugin
 
-# 安装空间应用草稿、校验打包并注册全局 grok-bot MCP Server
+# 1. 安装空间应用草稿、校验打包并注册全局 grok-bot MCP Server
 ./mirasim/install.sh
+
+# 2. 浏览器授权写入密钥（已登录过 Orca 版可加 --import-existing）
+node mirasim/login.mjs
 ```
 
-> 可选参数：
+> 可选参数（通过 `bash -s -- <参数>` 或 `./mirasim/install.sh <参数>` 传入）：
 > - `--id <id>`：自定义空间应用 ID（默认 `grok-bot`）
 > - `--workspace <目录>`：指定已有 Mirasim 工作区（默认由 Mirasim 分配到空间应用工作区）
 > - `--internal-net`：使用 `internal:api2.cursor.sh`（给开启了 Clash / Mihomo Fake-IP 代理的用户，见下方排障）
 > - `--skip-mcp`：仅安装空间应用，不注册全局 MCP Server
+> - `--login` / `--import-existing`：装完后立即执行授权或导入已有凭证
 
-### 第 2 步：完成云端授权并写入密钥
-
-凭证绝不写入代码、清单或聊天记录，直接通过 stdin 写入 Mirasim 空间应用密钥库（并保存 `0600` 本机凭证供 MCP Server 复用）：
-
-```bash
-# 首次使用：打开浏览器授权登录一次即可
-node mirasim/login.mjs
-
-# 如果这台电脑已经登录过 Orca 版插件，直接复用已有凭证即可（免重新登录）：
-node mirasim/login.mjs --import-existing
-```
-
-### 第 3 步：打开预览并自行上架
+### 最后一步：打开预览并自行上架
 
 1. 在 Mirasim **右侧栏 › 应用 › Grok Bot（草稿）** 打开，即可看到你的全部云端 Bot 和历史记录。
 2. 确认界面、连通性与权限清单无误后，在应用管理中自行点击 **「提交上架」**（空间管理员批准一次即可在空间与手机端使用，不经平台公网审核）。

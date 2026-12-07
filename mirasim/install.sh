@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_URL="https://github.com/WoYun520/grok-bot-orca-plugin.git"
+DEFAULT_INSTALL_DIR="${GROK_BOT_INSTALL_DIR:-${HOME}/.mirasim/extensions/grok-bot}"
 
 APP_ID="grok-bot"
 WORKSPACE=""
 INTERNAL_NET="0"
 SKIP_MCP="0"
+RUN_LOGIN="0"
+IMPORT_EXISTING="0"
 
 usage() {
   cat <<'EOF'
-Usage: ./mirasim/install.sh [options]
+Usage:
+  curl -fsSL https://raw.githubusercontent.com/WoYun520/grok-bot-orca-plugin/main/mirasim/install.sh | bash
+  ./mirasim/install.sh [options]
 
 Install the Grok Bot native Mirasim Space App and register the shared global grok-bot MCP server.
 
@@ -20,6 +24,8 @@ Options:
   --workspace <dir>   Target Mirasim workspace path (optional; defaults to Mirasim's space apps workspace)
   --internal-net      Use internal:api2.cursor.sh in functions.net (for Clash / Mihomo Fake-IP proxy users)
   --skip-mcp          Skip registering the global grok-bot MCP server
+  --login             Launch browser OAuth login immediately after install
+  --import-existing   With --login, reuse ~/.config/orca-grok-bot-sdk/credentials.json without browser login
   -h, --help          Show this help message
 EOF
 }
@@ -42,6 +48,14 @@ while [[ $# -gt 0 ]]; do
       SKIP_MCP="1"
       shift
       ;;
+    --login)
+      RUN_LOGIN="1"
+      shift
+      ;;
+    --import-existing)
+      IMPORT_EXISTING="1"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -53,6 +67,34 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+SCRIPT_DIR=""
+REPO_DIR=""
+
+if [[ -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" ]]; then
+  CANDIDATE_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+  if [[ -f "${CANDIDATE_DIR}/app/index.html" && -f "${CANDIDATE_DIR}/manifest.entry.json" ]]; then
+    SCRIPT_DIR="$CANDIDATE_DIR"
+    REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  fi
+fi
+
+if [[ -z "$REPO_DIR" ]]; then
+  if ! command -v git >/dev/null 2>&1; then
+    echo "Error: git is required for remote installation." >&2
+    exit 1
+  fi
+  echo "==> 0. 拉取仓库到 ${DEFAULT_INSTALL_DIR}"
+  mkdir -p "$(dirname "$DEFAULT_INSTALL_DIR")"
+  if [[ -d "${DEFAULT_INSTALL_DIR}/.git" ]]; then
+    git -C "$DEFAULT_INSTALL_DIR" pull --ff-only
+  else
+    git clone --depth 1 "$REPO_URL" "$DEFAULT_INSTALL_DIR"
+  fi
+  REPO_DIR="$DEFAULT_INSTALL_DIR"
+  SCRIPT_DIR="${REPO_DIR}/mirasim"
+fi
 
 MIRASIM_BIN="${HOME}/.mirasim/bin/mirasim"
 PUBLISH_BIN="${HOME}/.mirasim/bin/mirasim-publish"
@@ -145,6 +187,16 @@ if [[ "$SKIP_MCP" == "0" ]]; then
   else
     echo "Warning: 未找到 mirasim CLI，跳过全局 MCP 注册。" >&2
   fi
+fi
+
+if [[ "$RUN_LOGIN" == "1" ]]; then
+  echo "==> 6. 启动 Grok Bot 云端授权"
+  LOGIN_ARGS=("${SCRIPT_DIR}/login.mjs" --app-id "$APP_ID")
+  if [[ "$IMPORT_EXISTING" == "1" ]]; then
+    LOGIN_ARGS+=(--import-existing)
+  fi
+  "$NODE_BIN" "${LOGIN_ARGS[@]}"
+  exit 0
 fi
 
 cat <<EOF

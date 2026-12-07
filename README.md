@@ -67,10 +67,11 @@ orca plugin install ./grok-bot-orca-plugin
 本仓库同时提供 **Mirasim 原生空间应用（`kind: "app"`）** 与共享的全局 **`grok-bot` MCP Server**，位于 [`mirasim/`](./mirasim/) 目录，与 Orca 版复用同一套 `src/vendor/grok-bot-sdk` 与 `src/mcp-server.mjs`：
 
 ```bash
-git clone https://github.com/WoYun520/grok-bot-orca-plugin.git
-cd grok-bot-orca-plugin
-./mirasim/install.sh
-node mirasim/login.mjs          # 首次浏览器授权（已装过 Orca 版可加 --import-existing）
+# 一句话安装（自动拉取仓库、装好空间应用与全局 MCP，并弹出浏览器完成授权）
+curl -fsSL https://raw.githubusercontent.com/WoYun520/grok-bot-orca-plugin/main/mirasim/install.sh | bash -s -- --login
+
+# 如果本机已登录过 Orca 版，直接复用已有凭证（免重新登录）：
+curl -fsSL https://raw.githubusercontent.com/WoYun520/grok-bot-orca-plugin/main/mirasim/install.sh | bash -s -- --login --import-existing
 ```
 
 | 能力 | Orca 插件 | Mirasim 原生空间应用 + MCP |
