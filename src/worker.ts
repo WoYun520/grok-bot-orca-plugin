@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -861,7 +861,9 @@ export function registerWorkerHandlers(
     return { ok: true as const }
   })
 
-  orca.panels.handle('gba.stageAttachment', async ({ filename, base64 }) => {
+  const stagedUploads = new Map<string, { path: string; size: number; createdAt: number }>()
+
+  orca.panels.handle('gba.stageAttachment', async ({ filename, base64, uploadId, chunkIndex, totalChunks }) => {
     const cleanB64 = String(base64 || '').replace(/^data:[^;]+;base64,/, '')
     if (!cleanB64) {
       const err: any = new Error('base64 data is required')
@@ -869,17 +871,70 @@ export function registerWorkerHandlers(
       throw err
     }
     const buf = Buffer.from(cleanB64, 'base64')
-    if (buf.length > MAX_STAGE_BYTES) {
+    const total = Number.isInteger(totalChunks) && (totalChunks as number) > 1 ? Number(totalChunks) : 1
+    const idx = Number.isInteger(chunkIndex) && (chunkIndex as number) >= 0 ? Number(chunkIndex) : 0
+
+    // Evict stale incomplete uploads older than 10 minutes
+    const now = Date.now()
+    for (const [k, v] of stagedUploads.entries()) {
+      if (now - v.createdAt > 10 * 60 * 1000) {
+        stagedUploads.delete(k)
+        void unlink(v.path).catch(() => {})
+      }
+    }
+
+    // Single-chunk fast path (backward-compatible)
+    if (total === 1) {
+      if (buf.length > MAX_STAGE_BYTES) {
+        const err: any = new Error('file exceeds 12 MiB limit')
+        err.code = 'too_large'
+        throw err
+      }
+      const safeName = basename(String(filename || 'attachment.png')).replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, '_')
+      const dir = join(tmpdir(), 'orca-grok-bot-uploads')
+      await mkdir(dir, { recursive: true })
+      const fullPath = join(dir, `${now}-${Math.random().toString(36).slice(2, 7)}-${safeName}`)
+      await writeFile(fullPath, buf)
+      return { path: fullPath, size: buf.length }
+    }
+
+    // Multi-chunk streaming path (stays well under Orca's 256 KiB IPC frame limit)
+    if (idx === 0) {
+      if (buf.length > MAX_STAGE_BYTES) {
+        const err: any = new Error('file exceeds 12 MiB limit')
+        err.code = 'too_large'
+        throw err
+      }
+      const safeName = basename(String(filename || 'attachment.png')).replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, '_')
+      const dir = join(tmpdir(), 'orca-grok-bot-uploads')
+      await mkdir(dir, { recursive: true })
+      const id = `up-${now}-${Math.random().toString(36).slice(2, 8)}`
+      const fullPath = join(dir, `${now}-${Math.random().toString(36).slice(2, 7)}-${safeName}`)
+      await writeFile(fullPath, buf)
+      stagedUploads.set(id, { path: fullPath, size: buf.length, createdAt: now })
+      return { path: fullPath, size: buf.length, uploadId: id }
+    }
+
+    const entry = uploadId ? stagedUploads.get(uploadId) : undefined
+    if (!entry) {
+      const err: any = new Error('upload session not found')
+      err.code = 'invalid_params'
+      throw err
+    }
+    if (entry.size + buf.length > MAX_STAGE_BYTES) {
+      stagedUploads.delete(uploadId!)
+      void unlink(entry.path).catch(() => {})
       const err: any = new Error('file exceeds 12 MiB limit')
       err.code = 'too_large'
       throw err
     }
-    const safeName = basename(String(filename || 'attachment.png')).replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, '_')
-    const dir = join(tmpdir(), 'orca-grok-bot-uploads')
-    await mkdir(dir, { recursive: true })
-    const fullPath = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${safeName}`)
-    await writeFile(fullPath, buf)
-    return { path: fullPath, size: buf.length }
+    await appendFile(entry.path, buf)
+    entry.size += buf.length
+    if (idx >= total - 1) {
+      stagedUploads.delete(uploadId!)
+      return { path: entry.path, size: entry.size }
+    }
+    return { path: entry.path, size: entry.size, uploadId }
   })
 
   orca.panels.handle('orca.openWorkbench', async (input) => {

@@ -173,8 +173,14 @@ declare module 'orca' {
       output: { ok: boolean }
     }
     'gba.stageAttachment': {
-      input: { filename: string; base64: string }
-      output: { path: string; size: number }
+      input: {
+        filename: string
+        base64: string
+        uploadId?: string
+        chunkIndex?: number
+        totalChunks?: number
+      }
+      output: { path: string; size: number; uploadId?: string }
     }
     'gba.pollReceipt': {
       input: { receiptId: string }

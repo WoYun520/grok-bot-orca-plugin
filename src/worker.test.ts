@@ -1,4 +1,4 @@
-import { existsSync, unlinkSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { registerWorkerHandlers, type CliRunner, type OrcaCliRunner, type SdkManagerLike, type WorkerTiming } from './worker'
@@ -196,6 +196,28 @@ test('stageAttachment writes temp file cleanly and presets/notify persist in sto
   assert.equal(staged.size, 11)
   assert.equal(existsSync(staged.path), true)
   unlinkSync(staged.path)
+
+  // Multi-chunk upload (e.g. large Retina screenshot > 256 KiB IPC cap)
+  const bigBuf = Buffer.alloc(300 * 1024)
+  for (let i = 0; i < bigBuf.length; i++) bigBuf[i] = i & 0xff
+  const CHUNK = 96 * 1024
+  const totalChunks = Math.ceil(bigBuf.length / CHUNK)
+  let uploadId: string | undefined
+  let finalStaged: any = null
+  for (let i = 0; i < totalChunks; i++) {
+    const slice = bigBuf.subarray(i * CHUNK, Math.min(bigBuf.length, (i + 1) * CHUNK))
+    finalStaged = await worker.request('gba.stageAttachment', {
+      filename: 'retina-shot.png',
+      base64: slice.toString('base64'),
+      chunkIndex: i,
+      totalChunks,
+      ...(uploadId ? { uploadId } : {}),
+    })
+    if (finalStaged.uploadId) uploadId = finalStaged.uploadId
+  }
+  assert.equal(finalStaged.size, bigBuf.length)
+  assert.equal(Buffer.compare(readFileSync(finalStaged.path), bigBuf), 0)
+  unlinkSync(finalStaged.path)
 
   await worker.request('gba.presets.save', {
     botId: 'bot-1',
