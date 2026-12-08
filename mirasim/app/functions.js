@@ -399,16 +399,22 @@ export async function getHistory(args, ctx) {
   const botId = validateBotId(args && args.botId);
   const sessionId = typeof (args && args.sessionId) === 'string' ? args.sessionId : '';
   const limit = Math.min(200, Math.max(1, Number(args && args.limit) || 60));
+  const isOlderPage = !!(args && args.beforeSeq && /^\d+$/.test(String(args.beforeSeq)));
   const body = { agentId: botId, sessionId, limit };
-  if (args && args.beforeSeq && /^\d+$/.test(String(args.beforeSeq))) {
+  if (isOlderPage) {
     body.beforeSeq = String(args.beforeSeq);
   }
   const [data, stData] = await Promise.all([
     rpc(ctx, auth, 'GrokBotService', 'ListGrokBotTranscriptEntries', body),
-    rpc(ctx, auth, 'GrokBotService', 'ListGrokBotAgentStatuses', { agentIds: [botId] }).catch(() => null),
+    isOlderPage
+      ? Promise.resolve(null)
+      : rpc(ctx, auth, 'GrokBotService', 'ListGrokBotAgentStatuses', { agentIds: [botId] }).catch(() => null),
   ]);
   const built = buildTurnsFromEntries(data.entries, botId);
-  const stRow = stData && Array.isArray(stData.statuses) ? stData.statuses[0] : null;
+  const stRow =
+    stData && Array.isArray(stData.statuses)
+      ? stData.statuses.find((r) => r && r.agentId === botId) || stData.statuses[0] || null
+      : null;
   const isRunning = !!(stRow && (stRow.isRunning || (stRow.live && stRow.live.isRunning)));
   const isComposing = !!(stRow && stRow.live && stRow.live.isComposingMessage);
   return {
@@ -417,7 +423,7 @@ export async function getHistory(args, ctx) {
     generation: Number.isInteger(data.generation) ? data.generation : 0,
     lastUpdatedSeq: built.lastUpdatedSeq,
     oldestSeq: built.oldestSeq,
-    hasMore: built.rawCount >= limit && !!built.oldestSeq,
+    hasMore: built.rawCount >= limit && !!built.oldestSeq && built.oldestSeq !== '1',
     isRunning,
     isComposing,
     turns: built.turns,
@@ -510,6 +516,8 @@ export async function askBot(args, ctx) {
   const sent = await sendMessage({ botId, text, sessionId }, ctx);
   const deadline = Date.now() + waitSeconds * 1000;
   let lastReply = '';
+  let prevReply = '';
+  let stablePolls = 0;
   let isRunning = true;
 
   while (Date.now() < deadline) {
@@ -537,11 +545,22 @@ export async function askBot(args, ctx) {
     replies.sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
     if (replies.length) lastReply = replies.map((r) => r.text).join('\n\n');
 
-    const stRow = st && Array.isArray(st.statuses) ? st.statuses[0] : null;
+    if (lastReply && lastReply === prevReply) {
+      stablePolls += 1;
+    } else {
+      prevReply = lastReply;
+      stablePolls = 0;
+    }
+
+    const stRow =
+      st && Array.isArray(st.statuses)
+        ? st.statuses.find((r) => r && r.agentId === botId) || st.statuses[0] || null
+        : null;
     isRunning = !!(stRow && (stRow.isRunning || (stRow.live && stRow.live.isRunning)));
     const isComposing = !!(stRow && stRow.live && stRow.live.isComposingMessage);
 
-    if (lastReply && !isRunning && !isComposing) {
+    // Finish cleanly once the server marks idle OR a received reply stays unchanged for 2 polls (guards against stale server isRunning)
+    if (lastReply && ((!isRunning && !isComposing) || stablePolls >= 2)) {
       return {
         botId,
         messageId: sent.messageId,

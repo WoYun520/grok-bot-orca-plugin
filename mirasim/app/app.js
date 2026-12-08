@@ -30,6 +30,8 @@
     inspectorKind: '', // '' | 'files' | 'skills'
     pollTimer: null,
     lastSentAt: 0,
+    lastSentBotId: '',
+    multiSentAt: 0,
     isVisible: true,
     rosterLoaded: false,
   };
@@ -581,6 +583,14 @@
     m.scrollTop = m.scrollHeight;
   }
 
+  function countReplies(turns) {
+    let total = 0;
+    for (const t of Array.isArray(turns) ? turns : []) {
+      if (t && Array.isArray(t.replies)) total += t.replies.length;
+    }
+    return total;
+  }
+
   function loadBotHistory(botId, opts) {
     const options = opts || {};
     const bot = state.bots.find((b) => b.id === botId);
@@ -594,7 +604,7 @@
 
     const prev = state.historyByBot.get(botId);
     if (!prev || !prev.loaded) {
-      state.historyByBot.set(botId, { turns: [], oldestSeq: null, hasMore: false, isRunning: bot.isRunning, loaded: false });
+      state.historyByBot.set(botId, { turns: [], oldestSeq: null, hasMore: false, isRunning: bot.isRunning, isComposing: false, loaded: false });
       renderMessages(botId);
     }
 
@@ -604,28 +614,71 @@
     return space.fn('getHistory', args).then(
       (res) => {
         const existing = state.historyByBot.get(botId);
-        let turns = Array.isArray(res.turns) ? res.turns : [];
+        const incoming = Array.isArray(res.turns) ? res.turns : [];
+        let turns = incoming;
         let oldestSeq = res.oldestSeq || null;
+        let hasMore = !!res.hasMore;
+        let lastUpdatedSeq = res.lastUpdatedSeq || '';
+        let nextRunning = !!res.isRunning;
+        let nextComposing = !!res.isComposing;
+
+        const prevReplyCount = countReplies(existing ? existing.turns : []);
+
         if (options.beforeSeq && existing && existing.turns.length) {
-          const seen = new Set(turns.map((t) => t.id));
-          turns = turns.concat(existing.turns.filter((t) => !seen.has(t.id)));
+          // Prepend older page while keeping latest tail status & lastUpdatedSeq intact
+          const seen = new Set(incoming.map((t) => t.id));
+          turns = incoming.concat(existing.turns.filter((t) => !seen.has(t.id)));
+          oldestSeq = res.oldestSeq || existing.oldestSeq || null;
+          lastUpdatedSeq = existing.lastUpdatedSeq || lastUpdatedSeq;
+          nextRunning = !!existing.isRunning;
+          nextComposing = !!existing.isComposing;
+        } else if (!options.beforeSeq && existing && existing.turns.length && incoming.length) {
+          // Preserve older pages already loaded via "加载更早记录" when polling the latest tail
+          const oldestIncomingTs = incoming.reduce((min, t) => Math.min(min, Number(t.createdAt) || Infinity), Infinity);
+          const incomingIds = new Set(incoming.map((t) => t.id));
+          const olderLoaded = existing.turns.filter(
+            (t) => !incomingIds.has(t.id) && (Number(t.createdAt) || 0) < oldestIncomingTs
+          );
+          if (olderLoaded.length) {
+            turns = olderLoaded.concat(incoming);
+            oldestSeq = existing.oldestSeq || oldestSeq;
+            hasMore = !!existing.hasMore;
+          }
         }
+
+        const nextReplyCount = countReplies(turns);
+        const gotNewReply = !options.beforeSeq && nextReplyCount > prevReplyCount;
+        // Clear stale thinking indicator when a fresh reply just arrived for the active send
+        if (gotNewReply && !res.isComposing) {
+          nextRunning = false;
+          nextComposing = false;
+        }
+
         const hadTurns = existing ? existing.turns.length : 0;
         const prevUpdated = existing ? existing.lastUpdatedSeq : '';
         state.historyByBot.set(botId, {
           turns,
           oldestSeq,
-          lastUpdatedSeq: res.lastUpdatedSeq || '',
-          hasMore: !!res.hasMore,
-          isRunning: !!res.isRunning,
-          isComposing: !!res.isComposing,
+          lastUpdatedSeq,
+          hasMore,
+          isRunning: nextRunning,
+          isComposing: nextComposing,
           loaded: true,
         });
-        bot.isRunning = !!res.isRunning;
+        bot.isRunning = nextRunning;
         if (state.activeBotId === botId) {
+          if (gotNewReply && state.lastSentBotId === botId) {
+            setSendHint('', false);
+            state.lastSentBotId = '';
+          }
+          const msgBox = $('messages');
+          const prevScrollHeight = msgBox ? msgBox.scrollHeight : 0;
           updateHeader();
+          renderRoster();
           renderMessages(botId);
-          if (!options.beforeSeq && (!hadTurns || prevUpdated !== res.lastUpdatedSeq)) {
+          if (options.beforeSeq && msgBox) {
+            msgBox.scrollTop = Math.max(0, msgBox.scrollHeight - prevScrollHeight);
+          } else if (!options.beforeSeq && (!hadTurns || prevUpdated !== lastUpdatedSeq || gotNewReply)) {
             scrollMessagesBottom();
           }
         }
@@ -785,6 +838,7 @@
 
   function refreshMultiReplies() {
     if (!state.multiSelected.length || state.demoMode) return;
+    const sinceMs = state.multiSentAt ? state.multiSentAt - 15000 : 0;
     Promise.all(
       state.multiSelected.map((botId) => {
         const bot = state.bots.find((b) => b.id === botId);
@@ -793,16 +847,19 @@
             const turns = Array.isArray(res.turns) ? res.turns : [];
             let latestReply = '';
             for (let i = turns.length - 1; i >= 0; i--) {
-              const rs = turns[i].replies || [];
-              if (rs.length) {
-                latestReply = rs.map((r) => r.text).join('\n\n');
-                break;
-              }
+              const t = turns[i];
+              const rs = t.replies || [];
+              if (!rs.length) continue;
+              const newestReplyTs = rs.reduce((m, r) => Math.max(m, Number(r.createdAt || t.createdAt) || 0), 0);
+              if (sinceMs && newestReplyTs && newestReplyTs < sinceMs) continue;
+              latestReply = rs.map((r) => r.text).join('\n\n');
+              break;
             }
+            const stillRunning = latestReply ? false : !!(res.isRunning || res.isComposing);
             state.multiResults.set(botId, {
               status: latestReply ? 'done' : 'sent',
               reply: latestReply,
-              isRunning: !!res.isRunning,
+              isRunning: stillRunning,
               error: null,
             });
           },
@@ -811,7 +868,14 @@
           }
         );
       })
-    ).then(() => renderMultiView());
+    ).then(() => {
+      const allDone = state.multiSelected.every((id) => {
+        const r = state.multiResults.get(id);
+        return r && (r.status === 'done' || r.status === 'error');
+      });
+      if (allDone && state.mode === 'multi') setSendHint('', false);
+      renderMultiView();
+    });
   }
 
   function setMode(mode) {
@@ -990,6 +1054,7 @@
           state.attachedItems = [];
           renderAttachedChips();
           state.lastSentAt = Date.now();
+          state.multiSentAt = state.lastSentAt;
           for (const r of res.results || []) {
             state.multiResults.set(r.botId, {
               status: r.ok ? 'sent' : 'error',
@@ -1025,10 +1090,18 @@
         state.attachedItems = [];
         renderAttachedChips();
         state.lastSentAt = Date.now();
+        state.lastSentBotId = bot.id;
         bot.isRunning = true;
+        const curHist = state.historyByBot.get(bot.id);
+        if (curHist) {
+          curHist.isRunning = true;
+          curHist.isComposing = false;
+        }
         updateHeader();
         setSendHint('已送达云端，等待回复…', false);
-        loadBotHistory(bot.id, { silent: true });
+        setTimeout(() => {
+          if (state.activeBotId === bot.id) loadBotHistory(bot.id, { silent: true });
+        }, 1800);
         schedulePoll();
       },
       (e) => {
@@ -1067,9 +1140,16 @@
             for (const b of state.bots) {
               const s = map.get(b.id);
               if (!s) continue;
-              b.isRunning = !!s.isRunning;
+              const liveRun = !!(s.isRunning || s.isComposing);
+              b.isRunning = liveRun;
               b.unreadCount = s.unreadCount || 0;
               if (s.lastMessagePreview) b.lastMessagePreview = s.lastMessagePreview;
+              // Keep cached history running state in sync so header/pill never stay stuck on "思考中"
+              const h = state.historyByBot.get(b.id);
+              if (h) {
+                h.isRunning = !!s.isRunning;
+                h.isComposing = !!s.isComposing;
+              }
             }
             updateHeader();
             renderRoster();
@@ -1083,9 +1163,8 @@
   function refreshAll() {
     const btn = $('refreshBtn');
     btn.classList.add('spinning');
-    bootstrapData().then(() => {
-      btn.classList.remove('spinning');
-    });
+    const stopSpin = () => btn.classList.remove('spinning');
+    bootstrapData().then(stopSpin, stopSpin);
   }
 
   function bootstrapData() {
