@@ -20,8 +20,8 @@
       "releases": [
         {
           "version": "0.5.4",
-          "commit": "eda96f9437ba4d8d1d0fc2bef7395b681606f4b0",
-          "contentHash": "c3a5aa56aa73b72701939807776a2fe1cfa5388b5536088aa847fdf2f8c2e74b",
+          "commit": "fa90163a7df44e54de8d05ba18c07a39123291eb",
+          "contentHash": "6fec3dd829550d7bc397258ccdd82363bb2ed5ce5aea52816bdc038072027f05",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
           "name": "Grok Bot",
@@ -93,8 +93,8 @@
       "releases": [
         {
           "version": "0.3.0",
-          "commit": "eda96f9437ba4d8d1d0fc2bef7395b681606f4b0",
-          "contentHash": "6daefce224d548345f411b11b51a1ccdfbf682152f22e9fd575045a08150354a",
+          "commit": "fa90163a7df44e54de8d05ba18c07a39123291eb",
+          "contentHash": "eabc67565016a482bee90388af27b217e1db3a316559813e6080e5da761d1c8e",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
           "name": "产物预览台",
@@ -163,8 +163,8 @@
       "releases": [
         {
           "version": "0.6.0",
-          "commit": "eda96f9437ba4d8d1d0fc2bef7395b681606f4b0",
-          "contentHash": "7091b224d6281c15a55f95d6c42dfb4c8ce561c6a42c43d7d8bcd59767020127",
+          "commit": "fa90163a7df44e54de8d05ba18c07a39123291eb",
+          "contentHash": "5236f45a62761313f83f8e99559bf2d850fca1d711c174812ced7a08770eef39",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
           "name": "Muse",
@@ -231,8 +231,8 @@
       "releases": [
         {
           "version": "0.2.0",
-          "commit": "eda96f9437ba4d8d1d0fc2bef7395b681606f4b0",
-          "contentHash": "26190fdaa8c1147785ad9002db50c6f8aa69f8b43cc3df139e73189984aecb15",
+          "commit": "fa90163a7df44e54de8d05ba18c07a39123291eb",
+          "contentHash": "c0b32a1dc53410498a91c1183c9a751d93ebf33f017dd7e9387ab9fb3f89a11c",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
           "name": "空间清理台",
