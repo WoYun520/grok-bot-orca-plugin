@@ -18,9 +18,6 @@
     "files:write",
     "agents:run"
   ],
-  "agent": {
-    "agent": "antigravity"
-  },
   "functions": {
     "entry": "apps/grok-bot/functions.js",
     "net": ["api2.cursor.sh"],

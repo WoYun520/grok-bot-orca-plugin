@@ -6,7 +6,7 @@ DEFAULT_INSTALL_DIR="${ORCA_MIRA_INSTALL_DIR:-${HOME}/.mirasim/extensions/orca-m
 
 ONLY="all"
 WORKSPACE=""
-AGENT_NAME="antigravity"
+AGENT_NAME=""
 INTERNAL_NET="0"
 SKIP_MCP="0"
 RUN_LOGIN="0"
@@ -22,7 +22,7 @@ Install one or all Mirasim Space Apps & shared global MCP servers from orca-mira
 
 Options:
   --only <list>       Comma-separated subset: grok-bot,artifact-stage,muse-browser,disk-cleaner (default: all)
-  --agent <name>      Default agent for Space Apps' agents.run: antigravity | claude | codex (default: antigravity)
+  --agent <name>      Optional Space App agents.run engine: claude | codex (defaults to Mirasim host default)
   --workspace <dir>   Target Mirasim workspace path (optional; defaults to Mirasim's space apps workspace)
   --internal-net      Use internal:api2.cursor.sh for grok-bot (Clash / Mihomo Fake-IP users)
   --skip-mcp          Skip registering global MCP servers
