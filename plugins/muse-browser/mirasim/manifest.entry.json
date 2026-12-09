@@ -14,16 +14,37 @@
   "opens": "panel",
   "permissions": [
     "files:read",
-    "files:write",
     "items:write",
     "agents:run"
   ],
   "targets": {
     "folders": ["app-data/muse-browser"]
   },
+  "functions": {
+    "entry": "apps/muse-browser/functions.js",
+    "timeoutSec": 20
+  },
   "commands": [
     { "id": "open-muse", "title": "Muse：打开联动台" },
     { "id": "expand-muse", "title": "Muse：展开宽屏归档台" }
+  ],
+  "tools": [
+    {
+      "run": "listArchives",
+      "description": "列出已同步归档到空间 app-data/muse-browser 目录下的 Muse 问答与文件摘要",
+      "args": {
+        "limit": { "type": "number", "description": "最多返回条数（1-100，默认 30）" }
+      },
+      "returns": "{count, files: [path]}"
+    },
+    {
+      "run": "readArchive",
+      "description": "读取指定 Muse 空间归档文件的内容",
+      "args": {
+        "path": { "type": "string", "description": "归档文件路径", "required": true }
+      },
+      "returns": "{ok, path, text}"
+    }
   ],
   "audience": { "to": "members" }
 }

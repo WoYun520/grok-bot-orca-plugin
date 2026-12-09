@@ -14,16 +14,37 @@
   "opens": "panel",
   "permissions": [
     "files:read",
-    "files:write",
     "items:write",
     "agents:run"
   ],
   "targets": {
     "folders": ["app-data/disk-cleaner"]
   },
+  "functions": {
+    "entry": "apps/disk-cleaner/functions.js",
+    "timeoutSec": 20
+  },
   "commands": [
     { "id": "open-cleaner", "title": "空间清理台：打开存储体检面板" },
     { "id": "expand-cleaner", "title": "空间清理台：展开宽屏" }
+  ],
+  "tools": [
+    {
+      "run": "listReports",
+      "description": "列出空间 app-data/disk-cleaner 中保存的历史存储体检与清理报告",
+      "args": {
+        "limit": { "type": "number", "description": "最多返回条数（1-100，默认 20）" }
+      },
+      "returns": "{count, files: [path]}"
+    },
+    {
+      "run": "readReport",
+      "description": "读取指定历史存储体检报告的正文",
+      "args": {
+        "path": { "type": "string", "description": "报告文件路径", "required": true }
+      },
+      "returns": "{ok, path, text}"
+    }
   ],
   "audience": { "to": "members" }
 }
