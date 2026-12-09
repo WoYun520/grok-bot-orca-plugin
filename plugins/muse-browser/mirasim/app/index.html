@@ -57,6 +57,19 @@
       </div>
     </footer>
   </div>
+
+  <div class="file-modal hidden" id="fileModal">
+    <div class="file-sheet">
+      <div class="file-sheet-head">
+        <strong id="fileModalTitle" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">文件预览</strong>
+        <div class="row">
+          <button class="btn mini" id="fileModalCopy" type="button" style="display:none;">复制全文</button>
+          <button class="btn mini" id="fileModalClose" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="file-sheet-body" id="fileModalBody"></div>
+    </div>
+  </div>
   <script src="./app.js"></script>
 </body>
 </html>

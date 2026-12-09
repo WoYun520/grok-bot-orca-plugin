@@ -1,7 +1,7 @@
 (() => {
   const space = window.space;
   const STATE_PATH = 'app-data/disk-cleaner/state.json';
-  const REQ_PATH = 'app-data/disk-cleaner/request.json';
+  const REQ_PATH = 'request.json'; // space.files.write auto-scopes to app-data/disk-cleaner/
 
   const state = {
     me: null,
