@@ -2,7 +2,7 @@
   "id": "artifact-stage",
   "kind": "app",
   "title": "产物预览台",
-  "summary": "在 Mirasim 侧栏与双栏大屏实时预览空间内的图片、HTML 网页、Markdown 与代码产物，支持一键转事项或派发智能体继续修改",
+  "summary": "0 Token 直连本机与 AI 对话产物，侧栏与双栏大屏实时预览视频、图片、HTML 网页与 Markdown，支持系统打开与 Finder 定位",
   "icon": "展",
   "color": "green",
   "ui": {
@@ -14,8 +14,8 @@
   "opens": "panel",
   "permissions": [
     "files:read",
-    "items:write",
-    "agents:run"
+    "files:write",
+    "items:write"
   ],
   "targets": {
     "folders": ["."]
@@ -31,13 +31,12 @@
   "tools": [
     {
       "run": "listArtifacts",
-      "description": "列出空间中可预览的图片、HTML 网页、Markdown 与代码产物清单",
+      "description": "列出近期 AI 对话与本机可预览的视频、图片、HTML 网页与 Markdown 产物清单",
       "args": {
-        "folder": { "type": "string", "description": "相对目录，默认 '.'" },
-        "kind": { "type": "string", "description": "过滤类型：all | image | html | markdown | code" },
+        "kind": { "type": "string", "description": "过滤类型：all | video | image | html | markdown" },
         "limit": { "type": "number", "description": "最多返回条数（1-120，默认 50）" }
       },
-      "returns": "{count, items: [{path, name, kind, size}]}"
+      "returns": "{count, counts, items: [{id, name, kind, size, relPath, sourceLabel}]}"
     },
     {
       "run": "readArtifact",

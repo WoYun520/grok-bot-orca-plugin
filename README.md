@@ -11,7 +11,7 @@
 | 插件 / Plugin | Orca ID | 核心功能 / Highlights | Orca 支持 | Mirasim 支持 |
 |---|---|---|---|---|
 | **Grok Bot** (`v0.5.4`) | `woyun520.grok-bot-direct` | SDK 直连 + GBA 双引擎、全端云历史、SSE 实时推送、剪贴板零 IPC 贴图、一键派发、6 工具 MCP | 侧栏 + `.grokchat` 大屏 + MCP | 原生空间应用 + 全局 MCP |
-| **产物预览台** (`v0.3.0`) | `woyun520.artifact-stage` | 自动扫描项目与 AI 对话产物、打包懒加载防限流、大图 `sips` 高清快览、视频 `Blob URL` + H.264 转码、HTML Shadow DOM 安全渲染、一键发回对话改 | 侧栏 + `.artstage` 大屏 | 原生空间应用（`files:read` + `agents:run`） |
+| **产物预览台** (`v0.3.0`) | `woyun520.artifact-stage` | 自动扫描项目与 AI 对话产物、打包懒加载防限流、大图 `sips` 高清快览、视频 `Blob URL` + H.264 转码、HTML Shadow DOM 安全渲染、一键发回对话改 | 侧栏 + `.artstage` 大屏 | 空间应用全能预览台（0 Token 视频/图片/HTML/MD + 系统打开） |
 | **Muse 双引擎版** (`v0.6.0`) | `woyun520.muse-browser` | 自动 / 日常 Chrome（免重登）/ 后台静默无头 Chrome 双引擎、不动本机 `Muse.app`、3.5s 实时自动同步、内嵌视频播放、CVM `fs.read` 直拉 `sandbox://` 文件、5 工具 MCP | 侧栏 + `.musechat` 大屏 + MCP | 空间应用联动台 + 全局 MCP（5 工具） |
 | **空间清理台** (`v0.2.0`) | `woyun520.disk-cleaner` | 🟢 放心清（纯缓存）/ 🟡 建议确认（本地大模型、旧安装包、沉睡 `node_modules`）/ 🔴 大文件 Top 40 三档分级；默认移入废纸篓防误删 + 硬路径保护 + 4 工具 MCP | 侧栏 + `.diskclean` 大屏 + 状态栏 + MCP | 空间应用体检台 + 全局 MCP（4 安全工具） |
 
@@ -61,8 +61,8 @@ curl -fsSL https://raw.githubusercontent.com/WoYun520/orca-mira-plugins/main/mir
 ```
 
 > **说明**：Mirasim 空间应用运行在隔离沙箱中：
-> - **Grok Bot** 与 **产物预览台** 在 Mirasim 侧栏里直接运行完整交互 UI；
-> - **Muse** 与 **空间清理台** 一方面自动注册本机全局 MCP Server（`muse-browser` / `disk-cleaner`，方便在任意对话里直接调用），另一方面由 `install.sh` 自动拉起轻量零 Token 本地桥接进程（`mirasim/local-bridge.mjs`），在右侧面板点按钮直连本机引擎，**0 Token、免消耗平台大模型额度、秒级同步回传**。
+> - **Grok Bot** 在 Mirasim 侧栏里通过云端 API 直连运行完整交互 UI；
+> - **产物预览台 / Muse / 空间清理台** 由 `install.sh` 自动托管轻量零 Token 本地桥接守护进程（`mirasim/local-bridge.mjs`），在右侧面板点按钮直连本机引擎（含视频分片播、封面缩略图、对话产物自动收录、磁盘扫描），**0 Token、免消耗平台大模型额度、秒级同步回传**；同时注册全局 MCP Server 方便在任意对话里调用。
 
 ---
 
@@ -73,7 +73,8 @@ orca-mira-plugins/
 ├── orca-catalog.json             # Orca Catalog v2 清单（支持子目录独立安装与更新）
 ├── mirasim/
 │   ├── install.sh                # Mirasim 统一一键安装脚本（支持 --only）
-│   └── local-bridge.mjs          # Muse / 空间清理台零 Token 本地直连桥接进程
+│   ├── local-bridge.mjs          # 产物预览台 / Muse / 空间清理台零 Token 本地直连桥接
+│   └── artifact-scanner.mjs      # 对话与本机视频/图片/HTML/MD 产物扫描器
 └── plugins/
     ├── grok-bot/                 # Grok Bot（Orca + Mirasim + MCP）
     ├── artifact-stage/           # 产物预览台（Orca + Mirasim）

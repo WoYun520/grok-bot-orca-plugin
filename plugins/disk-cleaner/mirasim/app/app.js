@@ -40,6 +40,17 @@
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
+  function fileToText(file) {
+    if (typeof file?.text === 'string') return file.text;
+    if (typeof file?.base64 === 'string') {
+      const bin = atob(file.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    return '';
+  }
+
   function hasPerm(perm) {
     return Boolean(state.me?.canWrite && Array.isArray(state.me?.permissions) && state.me.permissions.includes(perm));
   }
@@ -104,7 +115,7 @@
   async function pullState(silent) {
     try {
       const file = await space.files.read(STATE_PATH);
-      const data = JSON.parse(String(file?.text || '{}'));
+      const data = JSON.parse(fileToText(file) || '{}');
       const ts = Number(data?.updatedAt || 0);
       const matchedReq = Boolean(state.pendingReqId && data?.lastReqId === state.pendingReqId);
 

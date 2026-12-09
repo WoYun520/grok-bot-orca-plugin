@@ -93,12 +93,25 @@
     return bytes;
   }
 
+  function fileToText(file) {
+    if (typeof file?.text === 'string') return file.text;
+    if (typeof file?.base64 === 'string') return new TextDecoder('utf-8').decode(b64ToBytes(file.base64));
+    return '';
+  }
+
+  function fileToBytes(file) {
+    if (typeof file?.base64 === 'string') return b64ToBytes(file.base64);
+    if (typeof file?.text === 'string') return new TextEncoder().encode(file.text);
+    return null;
+  }
+
   async function assembleMediaBlobUrl(hash, totalChunks, mimeType) {
     const parts = [];
     for (let i = 0; i < totalChunks; i++) {
-      const f = await space.files.read('app-data/muse-browser/media/' + hash + '.c' + i + '.txt');
-      if (!f || !f.text) throw new Error('媒体分片读取不完整');
-      parts.push(b64ToBytes(f.text));
+      const f = await space.files.read('app-data/muse-browser/media/' + hash + '.c' + i + '.bin');
+      const bytes = fileToBytes(f);
+      if (!bytes || !bytes.length) throw new Error('媒体分片读取不完整');
+      parts.push(bytes);
     }
     const blob = new Blob(parts, { type: mimeType || 'video/mp4' });
     return URL.createObjectURL(blob);
@@ -259,8 +272,8 @@
       posterLoading.add(posterPath);
       try {
         const f = await space.files.read(posterPath);
-        if (f?.text) {
-          const dataUrl = 'data:image/jpeg;base64,' + f.text.trim();
+        if (f?.base64) {
+          const dataUrl = 'data:image/jpeg;base64,' + f.base64;
           posterUrlCache.set(posterPath, dataUrl);
           const stage = card.querySelector('.media-stage');
           if (stage && !stage.querySelector('img.poster') && !stage.querySelector('video')) {
@@ -312,9 +325,9 @@
     if (fileObj.kind === 'image' && fileObj.previewPath) {
       try {
         const f = await space.files.read(fileObj.previewPath);
-        if (f?.text) {
+        if (f?.base64) {
           el.fileModalBody.innerHTML =
-            '<img src="data:image/jpeg;base64,' + esc(f.text.trim()) + '" alt="" />' +
+            '<img src="data:image/jpeg;base64,' + esc(f.base64) + '" alt="" />' +
             '<div class="sub" style="margin-top:8px;">原图已保存到：' + esc(fileObj.savedPath || '') + '</div>';
           return;
         }
@@ -395,7 +408,7 @@
   async function pullState(silent) {
     try {
       const file = await space.files.read(STATE_PATH);
-      const data = JSON.parse(String(file?.text || '{}'));
+      const data = JSON.parse(fileToText(file) || '{}');
       const ts = Number(data?.updatedAt || 0);
       const matchedReq = Boolean(state.pendingReqId && data?.lastReqId === state.pendingReqId);
 

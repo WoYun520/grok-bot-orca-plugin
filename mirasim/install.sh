@@ -182,7 +182,7 @@ if should_install "grok-bot"; then
 fi
 
 if should_install "artifact-stage"; then
-  install_space_app "artifact-stage" "产物预览台" "实时预览空间里的图片、网页、Markdown 与代码产物"
+  install_space_app "artifact-stage" "产物预览台" "0 Token 实时预览本机与 AI 对话的视频、图片、网页与 Markdown 产物"
 fi
 
 if should_install "muse-browser"; then
@@ -195,13 +195,13 @@ if should_install "disk-cleaner"; then
   register_mcp "disk-cleaner" "${REPO_DIR}/plugins/disk-cleaner/src/mcp-server.mjs"
 fi
 
-if [[ "$NO_BRIDGE" != "1" ]] && { should_install "muse-browser" || should_install "disk-cleaner"; }; then
+if [[ "$NO_BRIDGE" != "1" ]] && { should_install "artifact-stage" || should_install "muse-browser" || should_install "disk-cleaner"; }; then
   BRIDGE_SCRIPT="${REPO_DIR}/mirasim/local-bridge.mjs"
   if [[ -f "$BRIDGE_SCRIPT" ]]; then
     BRIDGE_DIR="${HOME}/.config/orca-mira-plugins"
     BRIDGE_LOG="${BRIDGE_DIR}/mirasim-bridge.log"
     mkdir -p "$BRIDGE_DIR"
-    echo "==> 启动本地零 Token 桥接服务（Muse 联动台 / 空间清理台直连，免消耗大模型额度）"
+    echo "==> 启动本地零 Token 桥接服务（产物预览台 / Muse 联动台 / 空间清理台直连，免消耗大模型额度）"
     if [[ "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
       PLIST_LABEL="com.woyun520.orca-mira-bridge"
       PLIST_PATH="${HOME}/Library/LaunchAgents/${PLIST_LABEL}.plist"
