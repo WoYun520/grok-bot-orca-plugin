@@ -2,7 +2,7 @@
   "id": "disk-cleaner",
   "kind": "app",
   "title": "空间清理台",
-  "summary": "搭配全局 disk-cleaner 安全 MCP：右侧栏一键扫描本机磁盘并实时回传三档分级列表，安全将纯缓存移入废纸篓",
+  "summary": "搭配全局 disk-cleaner 安全 MCP：右侧栏实时同步本机磁盘健康进度条与三档可清理列表，一键安全将纯缓存移入废纸篓",
   "icon": "清",
   "color": "amber",
   "ui": {
@@ -13,8 +13,12 @@
   "show": ["command"],
   "opens": "panel",
   "permissions": [
+    "files:read",
     "agents:run"
   ],
+  "targets": {
+    "folders": ["app-data/disk-cleaner"]
+  },
   "functions": {
     "entry": "apps/disk-cleaner/functions.js",
     "timeoutSec": 20
@@ -34,7 +38,7 @@
       "run": "readReport",
       "description": "读取最近一次扫描到的三档可清理项目明细",
       "args": {},
-      "returns": "{ok, overview, items, text}"
+      "returns": "{ok, overview, items, lastClean}"
     }
   ],
   "audience": { "to": "members" }

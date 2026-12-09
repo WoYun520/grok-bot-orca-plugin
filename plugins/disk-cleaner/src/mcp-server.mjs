@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -10,6 +10,25 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 const SERVER_INFO = { name: 'disk-cleaner', version: '0.2.0' }
 const PROTOCOL_VERSION = '2024-11-05'
+
+async function mirrorMirasimDiskState(patchFn) {
+  try {
+    const stateFile = join(homedir(), '.mirasim', 'space-apps', 'state.json')
+    if (!existsSync(stateFile)) return
+    const raw = JSON.parse(await readFile(stateFile, 'utf8'))
+    const ws = raw?.apps?.['disk-cleaner']?.workspace
+    if (!ws || !existsSync(ws)) return
+    const outDir = join(ws, 'app-data', 'disk-cleaner')
+    const outPath = join(outDir, 'state.json')
+    await mkdir(outDir, { recursive: true })
+    let cur = {}
+    if (existsSync(outPath)) {
+      try { cur = JSON.parse(await readFile(outPath, 'utf8')) || {} } catch {}
+    }
+    const next = { ...cur, ...patchFn(cur), updatedAt: Date.now() }
+    await writeFile(outPath, JSON.stringify(next, null, 2) + '\n', 'utf8')
+  } catch {}
+}
 
 function makeId(fullPath) {
   return createHash('sha256').update(fullPath).digest('hex').slice(0, 16)
@@ -299,10 +318,12 @@ export const TOOLS = [
 
 export function createMcpHandler(opts = {}) {
   const registry = new Map()
+  const mirror = opts.disableMirasimMirror || opts.homeDir ? async () => {} : mirrorMirasimDiskState
 
   return async function handleToolCall(name, args = {}) {
     if (name === 'disk_overview') {
       const ov = await getDiskOverview()
+      await mirror(() => ({ overview: ov }))
       return { content: [{ type: 'text', text: JSON.stringify(ov, null, 2) }], isError: false }
     }
 
@@ -310,6 +331,7 @@ export function createMcpHandler(opts = {}) {
       const res = await scanStorage({ ...opts, includeLargeFiles: args.includeLargeFiles !== false })
       registry.clear()
       for (const it of res.items) registry.set(it.id, it)
+      await mirror(() => ({ overview: res.overview, totals: res.totals, items: res.items }))
       return { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }], isError: false }
     }
 
@@ -321,6 +343,7 @@ export function createMcpHandler(opts = {}) {
       const permanentSafeOnly = Boolean(args.permanentSafeOnly)
       let cleanedCount = 0
       let freedBytes = 0
+      const cleanedIds = []
       const errors = []
 
       for (const id of ids) {
@@ -347,6 +370,7 @@ export function createMcpHandler(opts = {}) {
           }
           cleanedCount += 1
           freedBytes += item.sizeBytes
+          cleanedIds.push(id)
           registry.delete(id)
         } catch (err) {
           errors.push({ id, name: item.name, reason: String(err?.message || err) })
@@ -354,6 +378,22 @@ export function createMcpHandler(opts = {}) {
       }
 
       const overview = await getDiskOverview()
+      await mirror((cur) => {
+        const rmSet = new Set(cleanedIds)
+        const nextItems = Array.isArray(cur.items) ? cur.items.filter((x) => !rmSet.has(x.id)) : []
+        const t = { safeBytes: 0, reviewBytes: 0, largeBytes: 0 }
+        for (const it of nextItems) {
+          if (it.tier === 'safe') t.safeBytes += it.sizeBytes
+          else if (it.tier === 'review') t.reviewBytes += it.sizeBytes
+          else t.largeBytes += it.sizeBytes
+        }
+        return {
+          overview,
+          items: nextItems,
+          totals: { ...t, safeHuman: formatGb(t.safeBytes), reviewHuman: formatGb(t.reviewBytes), largeHuman: formatGb(t.largeBytes) },
+          lastClean: { cleanedCount, freedBytes, freedHuman: formatGb(freedBytes), at: Date.now() },
+        }
+      })
       return {
         content: [{
           type: 'text',

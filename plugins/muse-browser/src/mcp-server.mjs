@@ -1,11 +1,33 @@
-import { readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createMuseBridge } from './muse-bridge.mjs'
 
-const SERVER_INFO = { name: 'muse-browser', version: '0.5.0' }
+const SERVER_INFO = { name: 'muse-browser', version: '0.6.0' }
 const PROTOCOL_VERSION = '2024-11-05'
+
+async function mirrorMirasimMuseState(patchFn) {
+  try {
+    const stateFile = join(homedir(), '.mirasim', 'space-apps', 'state.json')
+    if (!existsSync(stateFile)) return
+    const raw = JSON.parse(await readFile(stateFile, 'utf8'))
+    const ws = raw?.apps?.['muse-browser']?.workspace
+    if (!ws || !existsSync(ws)) return
+    const outDir = join(ws, 'app-data', 'muse-browser')
+    const outPath = join(outDir, 'state.json')
+    await mkdir(outDir, { recursive: true })
+    let cur = {}
+    if (existsSync(outPath)) {
+      try { cur = JSON.parse(await readFile(outPath, 'utf8')) || {} } catch {}
+    }
+    const next = { ...cur, ...patchFn(cur), updatedAt: Date.now() }
+    await writeFile(outPath, JSON.stringify(next, null, 2) + '\n', 'utf8')
+  } catch {
+    // Best-effort sync to Mirasim space app; never breaks MCP calls
+  }
+}
 
 export const TOOLS = [
   {
@@ -66,21 +88,31 @@ export const TOOLS = [
   },
 ]
 
-export function createMcpHandler(bridge = createMuseBridge()) {
+export function createMcpHandler(bridge = createMuseBridge(), opts = {}) {
+  const mirror = opts.disableMirasimMirror ? async () => {} : mirrorMirasimMuseState
   return async function handleToolCall(name, args = {}) {
     if (name === 'muse_status') {
       const st = await bridge.checkStatus()
+      await mirror(() => ({ connected: st.connected, activeEngine: st.activeEngine || 'none', statusError: st.error || null }))
       return { content: [{ type: 'text', text: JSON.stringify(st, null, 2) }], isError: !st.connected }
     }
 
     if (name === 'muse_list_chats') {
-      const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 100)
+      const limit = Math.min(Math.max(Number(args.limit) || 30, 1), 100)
       const res = await bridge.listSessions()
       if (!res.connected) {
+        await mirror(() => ({ connected: false, statusError: res.error || 'Muse 未连接' }))
         return { content: [{ type: 'text', text: res.error || 'Muse 未连接' }], isError: true }
       }
+      const sliced = res.sessions.slice(0, limit)
+      await mirror(() => ({
+        connected: true,
+        activeEngine: res.activeEngine || 'chrome',
+        statusError: null,
+        sessions: sliced,
+      }))
       return {
-        content: [{ type: 'text', text: JSON.stringify({ count: res.sessions.length, sessions: res.sessions.slice(0, limit) }, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify({ count: res.sessions.length, sessions: sliced }, null, 2) }],
       }
     }
 
@@ -94,8 +126,14 @@ export function createMcpHandler(bridge = createMuseBridge()) {
         sessionId = primary?.sessionId || 'primary'
       }
       const res = await bridge.readHistory({ sessionId, isPrimary })
+      const msgs = res.messages.slice(-limit)
+      await mirror((cur) => ({
+        connected: true,
+        activeSessionId: res.sessionId,
+        messagesBySession: { ...(cur.messagesBySession || {}), [res.sessionId]: msgs },
+      }))
       return {
-        content: [{ type: 'text', text: JSON.stringify({ sessionId: res.sessionId, isPrimary: res.isPrimary, messages: res.messages.slice(-limit) }, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify({ sessionId: res.sessionId, isPrimary: res.isPrimary, messages: msgs }, null, 2) }],
       }
     }
 
@@ -114,6 +152,22 @@ export function createMcpHandler(bridge = createMuseBridge()) {
       if (!res.ok) {
         return { content: [{ type: 'text', text: res.error || '发送失败' }], isError: true }
       }
+      await mirror((cur) => {
+        const sid = res.sessionId || sessionId || 'primary'
+        const nextMsgs = Array.isArray(res.messages) && res.messages.length
+          ? res.messages.slice(-25)
+          : [
+              ...((cur.messagesBySession && cur.messagesBySession[sid]) || []),
+              { id: 'u-' + Date.now(), role: 'user', content: text, createdAt: new Date().toISOString() },
+              { id: 'a-' + Date.now(), role: 'assistant', content: res.reply || '', createdAt: new Date().toISOString() },
+            ]
+        return {
+          connected: true,
+          activeSessionId: sid,
+          lastReply: res.reply || '',
+          messagesBySession: { ...(cur.messagesBySession || {}), [sid]: nextMsgs },
+        }
+      })
       return {
         content: [{
           type: 'text',
@@ -136,6 +190,9 @@ export function createMcpHandler(bridge = createMuseBridge()) {
       if (['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.csv'].includes(ext) && res.size <= 64 * 1024) {
         textPreview = await readFile(destPath, 'utf8').catch(() => undefined)
       }
+      await mirror(() => ({
+        lastFile: { name: fname, sandboxPath, savedPath: destPath, size: res.size, text: textPreview || null, syncedAt: Date.now() },
+      }))
       return {
         content: [{
           type: 'text',

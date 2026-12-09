@@ -1,15 +1,20 @@
 (() => {
   const space = window.space;
+  const STATE_PATH = 'app-data/disk-cleaner/state.json';
   const state = {
     me: null,
     tier: 'safe',
     overview: null,
     totals: null,
     items: [],
-    fallbackText: '',
+    lastClean: null,
+    lastUpdatedAt: 0,
     activeSessionKey: null,
-    pollTimer: null,
     busy: false,
+    busySince: 0,
+    busyBaselineTs: 0,
+    visible: true,
+    pollTimer: null,
   };
 
   const el = {
@@ -37,23 +42,18 @@
     return Boolean(state.me?.canWrite && Array.isArray(state.me?.permissions) && state.me.permissions.includes(perm));
   }
 
-  function extractJsonBlock(text) {
-    const raw = String(text || '');
-    const fenced = raw.match(/```json\s*([\s\S]*?)```/i);
-    const candidate = fenced ? fenced[1] : raw;
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start < 0 || end <= start) return null;
-    try { return JSON.parse(candidate.slice(start, end + 1)); } catch { return null; }
-  }
-
   function setBusy(busy, label, sessionKey) {
     state.busy = busy;
+    if (busy) {
+      state.busySince = Date.now();
+      state.busyBaselineTs = state.lastUpdatedAt;
+    }
     if (sessionKey !== undefined) state.activeSessionKey = sessionKey;
     el.liveBar.classList.toggle('hidden', !busy);
     if (label) el.liveText.textContent = label;
     el.scanBtn.disabled = busy;
     el.cleanSafeBtn.disabled = busy;
+    schedulePoll();
   }
 
   function render() {
@@ -87,79 +87,61 @@
         .join('');
       return;
     }
-    if (state.fallbackText) {
-      el.itemsFeed.innerHTML = '<div class="md-pre">' + esc(state.fallbackText) + '</div>';
-      return;
-    }
-    el.itemsFeed.innerHTML = '<div class="empty">' + (state.overview ? '当前分组暂无大项 ✨' : '点击「🔍 扫描本机空间」，结果会自动回传并按三档分级展示在这里。') + '</div>';
+    el.itemsFeed.innerHTML =
+      '<div class="empty">' +
+      (state.overview
+        ? '当前分组暂无大项 ✨'
+        : '点击「🔍 扫描本机空间」，体检结果会通过本地 MCP 秒级同步并展示在这里。') +
+      '</div>';
   }
 
-  async function saveStateQuietly() {
+  async function pullMirroredState(silent) {
     try {
-      await space.storage.set('disk_scan_v1', {
-        updatedAt: Date.now(),
-        overview: state.overview,
-        totals: state.totals,
-        items: state.items.slice(0, 60),
-        fallbackText: state.fallbackText.slice(0, 20000),
-      });
-    } catch {}
+      const file = await space.files.read(STATE_PATH);
+      const data = JSON.parse(String(file?.text || '{}'));
+      const ts = Number(data?.updatedAt || 0);
+      if (!ts || ts === state.lastUpdatedAt) {
+        if (state.busy && Date.now() - state.busySince > 90000) setBusy(false);
+        return false;
+      }
+      state.lastUpdatedAt = ts;
+      if (data.overview) state.overview = data.overview;
+      if (data.totals) state.totals = data.totals;
+      if (Array.isArray(data.items)) state.items = data.items;
+      if (data.lastClean) state.lastClean = data.lastClean;
+
+      const wasBusy = state.busy && ts > state.busyBaselineTs;
+      if (wasBusy) setBusy(false);
+      render();
+      if (wasBusy && !silent) space.ui?.toast?.('存储扫描结果已同步到右侧');
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  async function runAndSync(prompt, title, busyLabel, onAnswer) {
+  function schedulePoll() {
+    clearTimeout(state.pollTimer);
+    if (!state.visible) return;
+    const delay = state.busy ? 1200 : 4000;
+    state.pollTimer = setTimeout(async () => {
+      await pullMirroredState(false);
+      schedulePoll();
+    }, delay);
+  }
+
+  async function triggerMcpViaAgent(prompt, title, busyLabel) {
     if (!hasPerm('agents:run')) {
       space.ui?.toast?.('当前未授予 agents:run 权限');
       return;
     }
-    clearInterval(state.pollTimer);
     setBusy(true, busyLabel, null);
     try {
-      const runRes = await space.agents.run(prompt, { title });
-      const sessionKey = runRes?.session;
-      setBusy(true, busyLabel, sessionKey);
-      if (!sessionKey) { setBusy(false); return; }
-
-      const started = Date.now();
-      const pollOnce = async () => {
-        try {
-          const t = await space.agents.task(sessionKey);
-          const status = String(t?.status || '').toLowerCase();
-          const answer = typeof t?.answer === 'string' ? t.answer : '';
-          if (answer && (status === 'done' || status === 'completed' || status === 'idle' || status === 'finished' || !status)) {
-            clearInterval(state.pollTimer);
-            setBusy(false);
-            await onAnswer(answer);
-            await saveStateQuietly();
-            return;
-          }
-          if (status === 'failed' || status === 'error' || status === 'cancelled' || Date.now() - started > 150000) {
-            clearInterval(state.pollTimer);
-            setBusy(false);
-            space.ui?.toast?.('任务结束或超时，可点左侧会话查看');
-          }
-        } catch {}
-      };
-      state.pollTimer = setInterval(() => void pollOnce(), 1500);
-      setTimeout(() => void pollOnce(), 900);
+      const res = await space.agents.run(prompt, { title });
+      setBusy(true, busyLabel, res?.session || null);
     } catch (err) {
       setBusy(false);
       space.ui?.toast?.('触发失败：' + (err?.message || ''));
-    }
-  }
-
-  function applyScanAnswer(answer) {
-    const parsed = extractJsonBlock(answer);
-    if (parsed && (parsed.overview || Array.isArray(parsed.items))) {
-      if (parsed.overview) state.overview = parsed.overview;
-      if (parsed.totals) state.totals = parsed.totals;
-      if (Array.isArray(parsed.items)) state.items = parsed.items;
-      state.fallbackText = '';
-      render();
-      space.ui?.toast?.('本机存储扫描结果已回传到右侧');
-    } else {
-      state.fallbackText = answer;
-      render();
-      space.ui?.toast?.('结果已回传到右侧');
     }
   }
 
@@ -168,36 +150,36 @@
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { state.tier = b.getAttribute('data-tier'); render(); }));
 
   el.scanBtn.addEventListener('click', () => {
-    const prompt =
-      '请调用全局 MCP 工具 `disk_scan`（includeLargeFiles: true，纯只读不删任何文件），不要写本地文件，直接在回复中只输出一个 ```json 代码块，原样包含 disk_scan 返回的 `overview`、`totals`、`items`（每项保留 id, tier, name, fullPath, sizeHuman）。';
-    void runAndSync(prompt, '本机存储空间扫描', '正在扫描本机存储并回传到右侧…', async (ans) => applyScanAnswer(ans));
+    void triggerMcpViaAgent(
+      '只需调用一次全局 MCP 工具 `disk_scan`（includeLargeFiles: true，纯只读不删除任何文件）。工具会自动把完整结果同步给右侧面板，完成后简短汇报总剩余空间与三档汇总即可。',
+      '本机存储空间扫描',
+      '正在扫描本机存储并同步到右侧…'
+    );
   });
 
   el.cleanSafeBtn.addEventListener('click', () => {
-    const prompt =
-      '请先调用全局 MCP 工具 `disk_scan` 找出所有 `tier: "safe"` 的纯缓存项，再调用 `disk_clean`（保持 `permanentSafeOnly: false`，全部安全移入废纸篓，绝不清理 review 和 large 项），不要写文件，最后用简洁中文汇报清理了多少项、腾出多少空间，并在 ```json 代码块里返回最新的 `overview`。';
-    void runAndSync(prompt, '安全清理本机纯缓存', '正在把纯缓存移入废纸篓并回传结果…', async (ans) => {
-      const parsed = extractJsonBlock(ans);
-      if (parsed?.overview) state.overview = parsed.overview;
-      state.items = state.items.filter((i) => i.tier !== 'safe');
-      if (state.totals) state.totals = { ...state.totals, safeHuman: '0 B' };
-      state.fallbackText = ans;
-      render();
-      space.ui?.toast?.('纯缓存已安全移入废纸篓');
-    });
+    void triggerMcpViaAgent(
+      '请先调用全局 MCP 工具 `disk_scan` 找出所有 `tier: "safe"` 的纯缓存项，再调用 `disk_clean`（保持 `permanentSafeOnly: false`，全部移入废纸篓，绝不碰 review 和 large 项）。工具会自动把最新状态同步给右侧面板，完成后简短汇报清理结果即可。',
+      '安全清理本机纯缓存',
+      '正在将纯缓存移入废纸篓并刷新右侧…'
+    );
   });
 
   async function init() {
     state.me = await space.me().catch(() => null);
     space.ui?.onCommand?.((cmd) => { if (cmd?.id === 'expand-cleaner') space.ui?.expand?.(); });
-    const cached = await space.storage.get('disk_scan_v1').catch(() => null);
-    if (cached && typeof cached === 'object') {
-      state.overview = cached.overview || null;
-      state.totals = cached.totals || null;
-      state.items = Array.isArray(cached.items) ? cached.items : [];
-      state.fallbackText = typeof cached.fallbackText === 'string' ? cached.fallbackText : '';
-    }
+    space.ui?.onVisible?.((vis) => {
+      state.visible = Boolean(vis);
+      if (state.visible) {
+        void pullMirroredState(true);
+        schedulePoll();
+      } else {
+        clearTimeout(state.pollTimer);
+      }
+    });
+    await pullMirroredState(true);
     render();
+    schedulePoll();
   }
 
   void init();

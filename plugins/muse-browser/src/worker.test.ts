@@ -216,7 +216,7 @@ test('muse.openWorkbench and muse.dispatch route to terminal or new Orca chat', 
 })
 
 test('MCP handler exposes muse_status, muse_list_chats, muse_read_chat, and muse_ask cleanly', async () => {
-  const handle = createMcpHandler(createFakeBridge())
+  const handle = createMcpHandler(createFakeBridge(), { disableMirasimMirror: true })
 
   const st: any = await handle('muse_status', {})
   assert.equal(st.isError, false)
