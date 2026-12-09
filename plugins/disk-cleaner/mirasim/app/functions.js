@@ -1,22 +1,20 @@
-export async function listReports(args, ctx) {
-  const limit = Math.min(Math.max(Number(args?.limit) || 20, 1), 100);
-  try {
-    const res = await ctx.space.files.list('app-data/disk-cleaner');
-    const raw = Array.isArray(res) ? res : (Array.isArray(res?.files) ? res.files : []);
-    const files = raw
-      .map((f) => (typeof f === 'string' ? f : String(f?.path || f?.name || '')))
-      .filter(Boolean)
-      .reverse()
-      .slice(0, limit);
-    return { count: files.length, files };
-  } catch {
-    return { count: 0, files: [] };
-  }
+export async function listReports(_args, ctx) {
+  const cached = await ctx.space.storage.get('disk_scan_v1').catch(() => null);
+  return {
+    hasScan: Boolean(cached?.overview),
+    updatedAt: cached?.updatedAt || null,
+    overview: cached?.overview || null,
+    totals: cached?.totals || null,
+    itemCount: Array.isArray(cached?.items) ? cached.items.length : 0,
+  };
 }
 
-export async function readReport(args, ctx) {
-  const path = String(args?.path || '').trim();
-  if (!path) return { ok: false, error: 'path is required' };
-  const data = await ctx.space.files.read(path);
-  return { ok: true, path, text: String(data?.text || '').slice(0, 60000) };
+export async function readReport(_args, ctx) {
+  const cached = await ctx.space.storage.get('disk_scan_v1').catch(() => null);
+  return {
+    ok: Boolean(cached),
+    overview: cached?.overview || null,
+    items: Array.isArray(cached?.items) ? cached.items.slice(0, 30) : [],
+    text: String(cached?.fallbackText || ''),
+  };
 }

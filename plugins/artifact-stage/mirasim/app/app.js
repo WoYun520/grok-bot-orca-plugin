@@ -192,17 +192,28 @@
   async function scanFiles() {
     el.feed.innerHTML = '<div class="empty"><p>正在扫描空间产物…</p></div>';
     try {
-      const list = await space.files.list('.');
-      const raw = Array.isArray(list) ? list : (Array.isArray(list?.files) ? list.files : []);
-      state.files = raw
-        .map((entry) => {
+      const collected = [];
+      const skip = new Set(['node_modules', '.git', '.mirasim', '.orca']);
+      async function walk(folder, depth) {
+        if (depth > 3 || collected.length >= 120) return;
+        const list = await space.files.list(folder).catch(() => []);
+        const raw = Array.isArray(list) ? list : (Array.isArray(list?.files) ? list.files : []);
+        for (const entry of raw) {
+          if (collected.length >= 120) break;
           const p = typeof entry === 'string' ? entry : String(entry?.path || entry?.name || '');
+          const name = p.split('/').pop() || p;
+          if (!p || name.startsWith('.') || skip.has(name)) continue;
+          if (entry && entry.dir) {
+            await walk(p, depth + 1);
+            continue;
+          }
           const kind = classify(p);
-          if (!kind || p.includes('node_modules/') || p.startsWith('.')) return null;
-          return { path: p, name: p.split('/').pop() || p, kind, size: Number(entry?.size || 0) };
-        })
-        .filter(Boolean)
-        .slice(0, 120);
+          if (!kind) continue;
+          collected.push({ path: p, name, kind, size: Number(entry?.size || 0) });
+        }
+      }
+      await walk('.', 0);
+      state.files = collected;
       renderFeed();
       if (window.innerWidth >= 720 && !state.selectedPath && state.files.length) {
         void openFile(state.files[0].path, false);

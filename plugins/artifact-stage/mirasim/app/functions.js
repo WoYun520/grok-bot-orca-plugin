@@ -1,9 +1,8 @@
 export async function listArtifacts(args, ctx) {
-  const folder = typeof args?.folder === 'string' && args.folder.trim() ? args.folder.trim() : '.';
+  const rootFolder = typeof args?.folder === 'string' && args.folder.trim() ? args.folder.trim() : '.';
   const kindFilter = typeof args?.kind === 'string' ? args.kind.trim().toLowerCase() : 'all';
   const limit = Math.min(Math.max(Number(args?.limit) || 50, 1), 120);
-  const res = await ctx.space.files.list(folder);
-  const raw = Array.isArray(res) ? res : (Array.isArray(res?.files) ? res.files : []);
+  const skip = new Set(['node_modules', '.git', '.mirasim', '.orca']);
 
   function classify(p) {
     const low = String(p || '').toLowerCase();
@@ -15,14 +14,27 @@ export async function listArtifacts(args, ctx) {
   }
 
   const items = [];
-  for (const entry of raw) {
-    const p = typeof entry === 'string' ? entry : String(entry?.path || entry?.name || '');
-    const kind = classify(p);
-    if (!kind || p.includes('node_modules/') || p.startsWith('.')) continue;
-    if (kindFilter !== 'all' && kind !== kindFilter) continue;
-    items.push({ path: p, name: p.split('/').pop() || p, kind, size: Number(entry?.size || 0) });
-    if (items.length >= limit) break;
+  async function walk(folder, depth) {
+    if (depth > 3 || items.length >= limit) return;
+    const res = await ctx.space.files.list(folder).catch(() => []);
+    const raw = Array.isArray(res) ? res : (Array.isArray(res?.files) ? res.files : []);
+    for (const entry of raw) {
+      if (items.length >= limit) break;
+      const p = typeof entry === 'string' ? entry : String(entry?.path || entry?.name || '');
+      const name = p.split('/').pop() || p;
+      if (!p || name.startsWith('.') || skip.has(name)) continue;
+      if (entry && entry.dir) {
+        await walk(p, depth + 1);
+        continue;
+      }
+      const kind = classify(p);
+      if (!kind) continue;
+      if (kindFilter !== 'all' && kind !== kindFilter) continue;
+      items.push({ path: p, name, kind, size: Number(entry?.size || 0) });
+    }
   }
+
+  await walk(rootFolder, 0);
   return { count: items.length, items };
 }
 

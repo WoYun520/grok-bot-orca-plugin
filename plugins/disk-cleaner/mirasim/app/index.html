@@ -10,38 +10,41 @@
   <div class="app">
     <header class="topbar">
       <div class="row">
-        <span class="badge">安全防误删 MCP</span>
-        <span class="sub">默认移入废纸篓 · 不碰系统与配置目录</span>
+        <span class="badge" id="freePill">安全 MCP 已对接</span>
+        <span class="sub">默认移废纸篓 · 结果自动回传右侧</span>
       </div>
       <div class="row">
         <button class="icon-btn" id="expandBtn" type="button" title="展开宽屏">⤢</button>
-        <button class="icon-btn" id="refreshBtn" type="button" title="刷新体检报告">↻</button>
       </div>
     </header>
 
+    <div class="live-bar hidden" id="liveBar">
+      <span class="pulse"></span>
+      <span id="liveText" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">正在扫描本机存储…</span>
+      <button class="btn mini" id="openSessionBtn" type="button">看左侧会话</button>
+    </div>
+
     <section class="card">
-      <div class="card-title">一键本机存储体检与安全清理</div>
-      <div class="btn-grid">
-        <button class="btn primary" id="scanBtn" type="button">🔍 只读扫描本机空间</button>
-        <button class="btn safe" id="cleanSafeBtn" type="button">🟢 清理「放心清」纯缓存（移入废纸篓）</button>
-        <button class="btn" id="largeBtn" type="button">🔴 排查本机大文件 Top 25（仅查看）</button>
+      <div class="health-top">
+        <span class="avail-big" id="availBig">点击下方扫描空间</span>
+        <span class="sub" id="totalSub"></span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="barFill" style="width:0%"></div></div>
+      <div class="btn-row">
+        <button class="btn primary" id="scanBtn" type="button">🔍 扫描本机空间</button>
+        <button class="btn safe" id="cleanSafeBtn" type="button">🟢 清理「放心清」进废纸篓</button>
       </div>
     </section>
 
-    <section class="report-wrap">
-      <div class="section-head">
-        <span>历史体检报告（app-data/disk-cleaner/）</span>
-        <span class="sub" id="reportCount">0 份</span>
-      </div>
-      <div class="report-list" id="reportList"></div>
-      <div class="preview-box hidden" id="previewBox">
-        <div class="preview-head">
-          <strong id="previewTitle"></strong>
-          <button class="btn" id="toItemBtn" type="button">转成清理待办</button>
-        </div>
-        <pre class="preview-pre" id="previewPre"></pre>
-      </div>
-    </section>
+    <div class="tier-tabs">
+      <button class="tab active" data-tier="safe" type="button">🟢 放心清 (<span id="safeTotal">--</span>)</button>
+      <button class="tab" data-tier="review" type="button">🟡 建议确认 (<span id="reviewTotal">--</span>)</button>
+      <button class="tab" data-tier="large" type="button">🔴 大文件 (<span id="largeTotal">--</span>)</button>
+    </div>
+
+    <div class="feed" id="itemsFeed">
+      <div class="empty">点击「🔍 扫描本机空间」，体检结果会自动回传并按三档分级展示在这里。</div>
+    </div>
   </div>
   <script src="./app.js"></script>
 </body>

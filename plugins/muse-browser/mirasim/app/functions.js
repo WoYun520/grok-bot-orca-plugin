@@ -1,22 +1,18 @@
-export async function listArchives(args, ctx) {
-  const limit = Math.min(Math.max(Number(args?.limit) || 30, 1), 100);
-  try {
-    const res = await ctx.space.files.list('app-data/muse-browser');
-    const raw = Array.isArray(res) ? res : (Array.isArray(res?.files) ? res.files : []);
-    const files = raw
-      .map((f) => (typeof f === 'string' ? f : String(f?.path || f?.name || '')))
-      .filter(Boolean)
-      .reverse()
-      .slice(0, limit);
-    return { count: files.length, files };
-  } catch {
-    return { count: 0, files: [] };
-  }
+export async function listArchives(_args, ctx) {
+  const cached = await ctx.space.storage.get('muse_cache_v1').catch(() => null);
+  const sessions = Array.isArray(cached?.sessions) ? cached.sessions : [];
+  return {
+    count: sessions.length,
+    updatedAt: cached?.updatedAt || null,
+    sessions: sessions.slice(0, 30).map((s) => ({ sessionId: s.sessionId, title: s.title, updatedAt: s.updatedAt })),
+  };
 }
 
-export async function readArchive(args, ctx) {
-  const path = String(args?.path || '').trim();
-  if (!path) return { ok: false, error: 'path is required' };
-  const data = await ctx.space.files.read(path);
-  return { ok: true, path, text: String(data?.text || '').slice(0, 60000) };
+export async function readArchive(_args, ctx) {
+  const cached = await ctx.space.storage.get('muse_cache_v1').catch(() => null);
+  return {
+    ok: Boolean(cached?.detailText),
+    title: cached?.selectedSession?.title || 'Muse 最近同步内容',
+    text: String(cached?.detailText || ''),
+  };
 }

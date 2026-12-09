@@ -10,42 +10,52 @@
   <div class="app">
     <header class="topbar">
       <div class="row">
-        <span class="badge">MCP 已对接</span>
-        <span class="sub">复用 Chrome / 后台静默版 Muse</span>
+        <span class="badge" id="statusBadge">MCP 已对接</span>
+        <span class="sub" id="statusSub">实时回传到右侧面板</span>
       </div>
       <div class="row">
+        <button class="btn mini" id="syncChatsBtn" type="button">同步 25 个对话</button>
         <button class="icon-btn" id="expandBtn" type="button" title="展开宽屏">⤢</button>
-        <button class="icon-btn" id="refreshBtn" type="button" title="刷新空间归档">↻</button>
       </div>
     </header>
 
-    <section class="card">
-      <div class="card-title">向 Muse 提问（自动调用 muse_ask MCP）</div>
-      <textarea class="input" id="askInput" rows="2" placeholder="输入想问 Muse 的内容，或粘贴 sandbox:// 文件路径…"></textarea>
-      <div class="btn-row">
-        <button class="btn primary" id="askBtn" type="button">发给 Muse 并归档</button>
-        <button class="btn" id="listChatsBtn" type="button">同步 Muse 对话清单</button>
-        <button class="btn" id="statusBtn" type="button">检查 Muse 连接</button>
+    <div class="live-bar hidden" id="liveBar">
+      <span class="pulse"></span>
+      <span id="liveText" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">正在向 Muse 同步…</span>
+      <button class="btn mini" id="openSessionBtn" type="button">看左侧会话</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="chats" type="button">💬 对话列表 (<span id="chatCount">0</span>)</button>
+      <button class="tab" data-tab="detail" type="button">📜 当前对话 / 回复</button>
+    </div>
+
+    <section class="pane" id="chatsPane">
+      <input class="search" id="searchInput" type="search" placeholder="搜索 Muse 对话标题…" />
+      <div class="list" id="chatList"></div>
+    </section>
+
+    <section class="pane hidden" id="detailPane">
+      <div class="detail-head">
+        <strong id="detailTitle" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">尚未选择对话</strong>
+        <div class="row">
+          <button class="btn mini" id="reloadChatBtn" type="button" style="display:none;">刷新记录</button>
+          <button class="btn mini" id="copyDetailBtn" type="button" style="display:none;">复制</button>
+          <button class="btn mini primary" id="toItemBtn" type="button" style="display:none;">转成事项</button>
+        </div>
+      </div>
+      <div class="detail-body" id="detailBody">
+        <div class="empty">点击左侧任意 Muse 对话即可同步聊天记录到这里，或在下方直接向 Muse 提问。</div>
       </div>
     </section>
 
-    <section class="archive-wrap">
-      <div class="section-head">
-        <span>已同步到空间的 Muse 归档（app-data/muse-browser/）</span>
-        <span class="sub" id="archiveCount">0 份</span>
+    <footer class="composer">
+      <textarea class="input" id="askInput" rows="2" placeholder="发给 Muse（或粘贴 sandbox:// 文件路径）…回复会自动回传到右侧"></textarea>
+      <div class="composer-foot">
+        <span class="sub" id="targetHint">发送目标：Main chat（主对话）</span>
+        <button class="btn primary" id="askBtn" type="button">发送并回传</button>
       </div>
-      <div class="archive-list" id="archiveList"></div>
-      <div class="preview-box hidden" id="previewBox">
-        <div class="preview-head">
-          <strong id="previewTitle"></strong>
-          <div class="row">
-            <button class="btn" id="copyPreviewBtn" type="button">复制</button>
-            <button class="btn primary" id="toItemBtn" type="button">转成事项</button>
-          </div>
-        </div>
-        <pre class="preview-pre" id="previewPre"></pre>
-      </div>
-    </section>
+    </footer>
   </div>
   <script src="./app.js"></script>
 </body>

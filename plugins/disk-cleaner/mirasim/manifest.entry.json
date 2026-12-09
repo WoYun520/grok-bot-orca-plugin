@@ -2,7 +2,7 @@
   "id": "disk-cleaner",
   "kind": "app",
   "title": "空间清理台",
-  "summary": "搭配全局 disk-cleaner 安全 MCP：一键让智能体扫描本机磁盘、查看三档分级报告，并按需把纯缓存安全移入废纸篓",
+  "summary": "搭配全局 disk-cleaner 安全 MCP：右侧栏一键扫描本机磁盘并实时回传三档分级列表，安全将纯缓存移入废纸篓",
   "icon": "清",
   "color": "amber",
   "ui": {
@@ -13,13 +13,8 @@
   "show": ["command"],
   "opens": "panel",
   "permissions": [
-    "files:read",
-    "items:write",
     "agents:run"
   ],
-  "targets": {
-    "folders": ["app-data/disk-cleaner"]
-  },
   "functions": {
     "entry": "apps/disk-cleaner/functions.js",
     "timeoutSec": 20
@@ -31,19 +26,15 @@
   "tools": [
     {
       "run": "listReports",
-      "description": "列出空间 app-data/disk-cleaner 中保存的历史存储体检与清理报告",
-      "args": {
-        "limit": { "type": "number", "description": "最多返回条数（1-100，默认 20）" }
-      },
-      "returns": "{count, files: [path]}"
+      "description": "获取最近一次回传到空间清理台的本机磁盘总览与可清理汇总",
+      "args": {},
+      "returns": "{hasScan, updatedAt, overview, totals, itemCount}"
     },
     {
       "run": "readReport",
-      "description": "读取指定历史存储体检报告的正文",
-      "args": {
-        "path": { "type": "string", "description": "报告文件路径", "required": true }
-      },
-      "returns": "{ok, path, text}"
+      "description": "读取最近一次扫描到的三档可清理项目明细",
+      "args": {},
+      "returns": "{ok, overview, items, text}"
     }
   ],
   "audience": { "to": "members" }

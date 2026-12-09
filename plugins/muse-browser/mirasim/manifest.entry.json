@@ -2,7 +2,7 @@
   "id": "muse-browser",
   "kind": "app",
   "title": "Muse 联动台",
-  "summary": "搭配全局 muse-browser MCP：一键向浏览器版 Muse 提问、同步对话清单、拉取 sandbox:// 文件并归档到空间，支持转事项与派发执行",
+  "summary": "搭配全局 muse-browser MCP：右侧栏实时同步 25 个 Muse 对话清单、点击直读聊天记录、发消息并自动回传结果，支持转事项",
   "icon": "M",
   "color": "violet",
   "ui": {
@@ -13,37 +13,29 @@
   "show": ["command"],
   "opens": "panel",
   "permissions": [
-    "files:read",
     "items:write",
     "agents:run"
   ],
-  "targets": {
-    "folders": ["app-data/muse-browser"]
-  },
   "functions": {
     "entry": "apps/muse-browser/functions.js",
     "timeoutSec": 20
   },
   "commands": [
     { "id": "open-muse", "title": "Muse：打开联动台" },
-    { "id": "expand-muse", "title": "Muse：展开宽屏归档台" }
+    { "id": "expand-muse", "title": "Muse：展开宽屏" }
   ],
   "tools": [
     {
       "run": "listArchives",
-      "description": "列出已同步归档到空间 app-data/muse-browser 目录下的 Muse 问答与文件摘要",
-      "args": {
-        "limit": { "type": "number", "description": "最多返回条数（1-100，默认 30）" }
-      },
-      "returns": "{count, files: [path]}"
+      "description": "获取最近同步到 Muse 联动台的对话清单缓存",
+      "args": {},
+      "returns": "{count, updatedAt, sessions: [{sessionId, title, updatedAt}]}"
     },
     {
       "run": "readArchive",
-      "description": "读取指定 Muse 空间归档文件的内容",
-      "args": {
-        "path": { "type": "string", "description": "归档文件路径", "required": true }
-      },
-      "returns": "{ok, path, text}"
+      "description": "读取 Muse 联动台最近一次同步的对话或回复正文",
+      "args": {},
+      "returns": "{ok, title, text}"
     }
   ],
   "audience": { "to": "members" }
