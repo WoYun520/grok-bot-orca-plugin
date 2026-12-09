@@ -29,6 +29,7 @@
     liveBar: document.getElementById('liveBar'),
     liveText: document.getElementById('liveText'),
     openSessionBtn: document.getElementById('openSessionBtn'),
+    cancelBusyBtn: document.getElementById('cancelBusyBtn'),
     chatCount: document.getElementById('chatCount'),
     chatsPane: document.getElementById('chatsPane'),
     detailPane: document.getElementById('detailPane'),
@@ -205,12 +206,34 @@
     }
   }
 
+  async function checkActiveTaskFailure() {
+    if (!state.busy || !state.activeSessionKey) return;
+    // Give the agent a 2.5s grace period to start, then detect failed/incomplete runs (e.g. 429 credit limit)
+    if (Date.now() - state.busySince < 2500) return;
+    try {
+      const t = await space.agents.task(state.activeSessionKey);
+      const st = String(t?.status || '').toLowerCase();
+      if (st === 'failed' || st === 'error' || st === 'incomplete' || st === 'cancelled') {
+        setBusy(false);
+        space.ui?.toast?.('左侧会话执行中断（可能是模型额度/429），点「看左侧会话」查看');
+      } else if ((st === 'done' || st === 'completed') && Date.now() - state.busySince > 5000) {
+        // Task finished without touching state.json (e.g. agent errored or skipped MCP)
+        const updated = await pullMirroredState(false);
+        if (!updated && state.busy) {
+          setBusy(false);
+          space.ui?.toast?.('左侧会话已结束但未返回新数据，请点左侧会话查看');
+        }
+      }
+    } catch {}
+  }
+
   function schedulePoll() {
     clearTimeout(state.pollTimer);
     if (!state.visible) return;
-    const delay = state.busy ? 1200 : 4000;
+    const delay = state.busy ? 1400 : 4000;
     state.pollTimer = setTimeout(async () => {
-      await pullMirroredState(false);
+      const updated = await pullMirroredState(false);
+      if (!updated && state.busy) await checkActiveTaskFailure();
       schedulePoll();
     }, delay);
   }
@@ -233,6 +256,7 @@
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.getAttribute('data-tab'))));
   el.expandBtn.addEventListener('click', () => space.ui?.expand?.());
   el.openSessionBtn.addEventListener('click', () => { if (state.activeSessionKey) space.ui?.openSession?.(state.activeSessionKey); });
+  el.cancelBusyBtn.addEventListener('click', () => { setBusy(false); });
   el.searchInput.addEventListener('input', () => { state.query = el.searchInput.value; renderChats(); });
 
   el.syncChatsBtn.addEventListener('click', () => {

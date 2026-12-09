@@ -23,6 +23,7 @@
     liveBar: document.getElementById('liveBar'),
     liveText: document.getElementById('liveText'),
     openSessionBtn: document.getElementById('openSessionBtn'),
+    cancelBusyBtn: document.getElementById('cancelBusyBtn'),
     availBig: document.getElementById('availBig'),
     totalSub: document.getElementById('totalSub'),
     barFill: document.getElementById('barFill'),
@@ -120,12 +121,32 @@
     }
   }
 
+  async function checkActiveTaskFailure() {
+    if (!state.busy || !state.activeSessionKey) return;
+    if (Date.now() - state.busySince < 2500) return;
+    try {
+      const t = await space.agents.task(state.activeSessionKey);
+      const st = String(t?.status || '').toLowerCase();
+      if (st === 'failed' || st === 'error' || st === 'incomplete' || st === 'cancelled') {
+        setBusy(false);
+        space.ui?.toast?.('左侧会话执行中断（可能是模型额度/429），点「看左侧会话」查看');
+      } else if ((st === 'done' || st === 'completed') && Date.now() - state.busySince > 5000) {
+        const updated = await pullMirroredState(false);
+        if (!updated && state.busy) {
+          setBusy(false);
+          space.ui?.toast?.('左侧会话已结束但未更新数据，请查看左侧会话');
+        }
+      }
+    } catch {}
+  }
+
   function schedulePoll() {
     clearTimeout(state.pollTimer);
     if (!state.visible) return;
-    const delay = state.busy ? 1200 : 4000;
+    const delay = state.busy ? 1400 : 4000;
     state.pollTimer = setTimeout(async () => {
-      await pullMirroredState(false);
+      const updated = await pullMirroredState(false);
+      if (!updated && state.busy) await checkActiveTaskFailure();
       schedulePoll();
     }, delay);
   }
@@ -147,6 +168,7 @@
 
   el.expandBtn.addEventListener('click', () => space.ui?.expand?.());
   el.openSessionBtn.addEventListener('click', () => { if (state.activeSessionKey) space.ui?.openSession?.(state.activeSessionKey); });
+  el.cancelBusyBtn.addEventListener('click', () => { setBusy(false); });
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { state.tier = b.getAttribute('data-tier'); render(); }));
 
   el.scanBtn.addEventListener('click', () => {
