@@ -20,7 +20,7 @@
       "releases": [
         {
           "version": "0.5.4",
-          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "commit": "c8a74f2e760ce4a176850409a4c50d12c6895e9c",
           "contentHash": "c3a5aa56aa73b72701939807776a2fe1cfa5388b5536088aa847fdf2f8c2e74b",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -93,7 +93,7 @@
       "releases": [
         {
           "version": "0.3.0",
-          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "commit": "c8a74f2e760ce4a176850409a4c50d12c6895e9c",
           "contentHash": "6daefce224d548345f411b11b51a1ccdfbf682152f22e9fd575045a08150354a",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -163,7 +163,7 @@
       "releases": [
         {
           "version": "0.6.0",
-          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "commit": "c8a74f2e760ce4a176850409a4c50d12c6895e9c",
           "contentHash": "7d855e68467c15db6d76e8d70d1ffda1c16c833b96e863c7e7d9288953973adb",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -231,7 +231,7 @@
       "releases": [
         {
           "version": "0.2.0",
-          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "commit": "c8a74f2e760ce4a176850409a4c50d12c6895e9c",
           "contentHash": "4151f65721d1c959a1f1cd0c36ce8afe57bbcc0b4eb6088b22ef16b92bbd6b49",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
