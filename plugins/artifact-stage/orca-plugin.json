@@ -1,0 +1,76 @@
+{
+  "manifestVersion": 2,
+  "id": "artifact-stage",
+  "name": "产物预览台",
+  "version": "0.3.0",
+  "description": "在 Orca 右侧边栏与双栏大屏实时预览当前项目与 AI 对话产出的图片、视频、HTML 网页和 Markdown 文档，支持一键在 Finder 打开、另存为与发回对话继续改。",
+  "author": {
+    "name": "WoYun520",
+    "url": "https://github.com/WoYun520"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/WoYun520/orca-mira-plugins",
+  "homepage": "https://github.com/WoYun520/orca-mira-plugins",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "artifact-stage-panel",
+        "title": "产物预览台",
+        "icon": "layers",
+        "entry": "src/panel.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "artifact-stage-workbench",
+        "title": "产物预览大屏",
+        "extensions": [".artstage"],
+        "entry": "src/panel.html",
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "id": "artifact-stage.openPanel",
+        "title": "打开产物预览台",
+        "when": "global"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "artifact-stage.openPanel",
+        "key": "Mod+Alt+A",
+        "when": "global"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "artifact-stage-status",
+        "text": "产物预览台",
+        "icon": "layers",
+        "tone": "neutral",
+        "tooltip": "打开产物预览台 (Cmd+Option+A)",
+        "command": "artifact-stage.openPanel"
+      }
+    ],
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "agent.status.changed" }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "terminal:send" },
+    { "kind": "agent:launch" }
+  ]
+}

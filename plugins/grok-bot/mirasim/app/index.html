@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grok Bot</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell" id="shell">
+  <!-- 顶部紧凑工具栏 -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="bot-trigger" id="botTrigger" aria-expanded="false" aria-controls="rosterPane">
+        <span class="avatar-dot" id="activeAvatar" data-color="1">G</span>
+        <span class="bot-trigger-meta">
+          <span class="bot-trigger-name" id="activeBotName">选择云端 Bot</span>
+          <span class="bot-trigger-sub" id="activeBotSub">正在连接…</span>
+        </span>
+        <svg class="icon chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.25L8 9.75l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+    <div class="topbar-actions">
+      <div class="seg" role="tablist" aria-label="对话模式">
+        <button type="button" class="seg-btn active" id="modeChatBtn" role="tab" aria-selected="true">单聊</button>
+        <button type="button" class="seg-btn" id="modeMultiBtn" role="tab" aria-selected="false">多发</button>
+      </div>
+      <button type="button" class="icon-btn" id="refreshBtn" title="刷新云端记录与状态" aria-label="刷新">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67M13.5 2.75v2.75h-2.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="expandBtn" title="展开为双栏宽屏工作台" aria-label="展开双栏工作台">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5L9.25 6.75M2.5 13.5l4.25-4.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 全局提示 / 密钥配置引导条 -->
+  <div class="banner" id="banner" hidden></div>
+
+  <!-- 主工作区：窄屏单栏 + 抽屉，宽屏双栏 -->
+  <div class="workspace">
+    <!-- 左侧 Bot 列表（窄屏为折叠抽屉，宽屏常驻） -->
+    <aside class="roster-pane" id="rosterPane" aria-label="云端 Bot 列表">
+      <div class="roster-head">
+        <div class="search-wrap">
+          <svg class="icon search-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <input type="search" class="search-input" id="botSearch" placeholder="搜索云端 Bot…" autocomplete="off">
+        </div>
+        <span class="roster-count" id="rosterCount">0</span>
+      </div>
+      <div class="roster-list" id="rosterList"></div>
+      <div class="roster-foot">
+        <span class="conn-dot" id="connDot"></span>
+        <span class="conn-text" id="connText">检测连接中…</span>
+      </div>
+    </aside>
+
+    <!-- 右侧主内容区：单聊视图 / 多发对比视图 -->
+    <main class="stage">
+      <!-- 单聊视图 -->
+      <section class="chat-view" id="chatView">
+        <div class="subbar" id="chatSubbar">
+          <div class="subbar-info">
+            <span class="status-pill" id="liveStatusPill" hidden><span class="pulse-dot"></span>思考中</span>
+            <span class="subbar-desc" id="botDesc">选择一个云端 Bot 开始对话</span>
+          </div>
+          <div class="subbar-tools">
+            <button type="button" class="chip-btn" id="inspectFilesBtn">文件</button>
+            <button type="button" class="chip-btn" id="inspectSkillsBtn">技能</button>
+          </div>
+        </div>
+
+        <!-- 云端文件 / 技能抽屉 -->
+        <div class="inspector" id="inspector" hidden>
+          <div class="inspector-head">
+            <span class="inspector-title" id="inspectorTitle">云端沙盒文件</span>
+            <button type="button" class="chip-btn" id="inspectorCloseBtn">关闭</button>
+          </div>
+          <div class="inspector-body" id="inspectorBody"></div>
+        </div>
+
+        <!-- 消息流 -->
+        <div class="messages" id="messages">
+          <div class="load-more-wrap" id="loadMoreWrap" hidden>
+            <button type="button" class="btn btn-sm" id="loadMoreBtn">加载更早记录</button>
+          </div>
+          <div class="messages-inner" id="messagesInner"></div>
+        </div>
+      </section>
+
+      <!-- 多 Bot 并行对比视图 -->
+      <section class="multi-view" id="multiView" hidden>
+        <div class="subbar">
+          <div class="subbar-info">
+            <span class="subbar-desc" id="multiSummary">勾选 2–6 个 Bot 并行提问，同屏对比回复</span>
+          </div>
+          <div class="subbar-tools">
+            <button type="button" class="chip-btn" id="multiRefreshBtn">刷新对比回复</button>
+            <button type="button" class="chip-btn" id="multiClearBtn">清空已选</button>
+          </div>
+        </div>
+        <div class="multi-picker" id="multiPicker"></div>
+        <div class="multi-grid" id="multiGrid"></div>
+      </section>
+
+      <!-- 底部输入区（单聊与多发共用） -->
+      <footer class="composer" id="composer">
+        <!-- 快捷指令胶囊 -->
+        <div class="quickbar" id="quickbar">
+          <div class="quick-pills" id="quickPills"></div>
+          <button type="button" class="chip-btn" id="addQuickBtn">+ 快捷指令</button>
+        </div>
+
+        <!-- 添加快捷指令内联表单（无 prompt 弹窗） -->
+        <div class="inline-panel" id="quickAddPanel" hidden>
+          <div class="inline-row">
+            <input type="text" class="field" id="quickLabelInput" placeholder="胶囊短名（如：总结要点）" maxlength="20">
+            <input type="text" class="field field-grow" id="quickPromptInput" placeholder="完整指令内容…" maxlength="400">
+            <button type="button" class="btn btn-primary btn-sm" id="quickSaveBtn">保存</button>
+            <button type="button" class="btn btn-sm" id="quickCancelBtn">取消</button>
+          </div>
+        </div>
+
+        <!-- 带空间事项资料面板 -->
+        <div class="inline-panel" id="contextPanel" hidden>
+          <div class="inline-head">
+            <span>选择空间事项作为本次提问资料</span>
+            <button type="button" class="chip-btn" id="contextCloseBtn">关闭</button>
+          </div>
+          <input type="search" class="field" id="contextSearchInput" placeholder="筛选事项标题或编号…">
+          <div class="context-list" id="contextList"></div>
+        </div>
+
+        <!-- 已附加资料标签 -->
+        <div class="attached-chips" id="attachedChips" hidden></div>
+
+        <!-- 输入框与发送 -->
+        <div class="input-box">
+          <textarea id="promptInput" rows="2" placeholder="给云端 Grok Bot 发消息…（⌘/Ctrl + Enter 发送）"></textarea>
+          <div class="input-bar">
+            <div class="input-left">
+              <button type="button" class="chip-btn" id="attachItemBtn" hidden>带事项资料</button>
+              <span class="input-hint" id="sendStatusHint"></span>
+            </div>
+            <button type="button" class="btn btn-primary" id="sendBtn">发送</button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

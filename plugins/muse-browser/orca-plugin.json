@@ -1,0 +1,83 @@
+{
+  "manifestVersion": 2,
+  "id": "muse-browser",
+  "name": "Muse",
+  "version": "0.6.0",
+  "description": "双引擎（自动 / 日常 Chrome 免登复用 / 后台静默无头 Chrome）直连 Muse (muse.ai)，不动本机 Muse.app，支持 Orca 右侧边栏与双栏大屏收发、内嵌高清视频播放、一键派发 Orca 及内置 MCP 服务器。",
+  "author": {
+    "name": "WoYun520",
+    "url": "https://github.com/WoYun520"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/WoYun520/orca-mira-plugins",
+  "homepage": "https://github.com/WoYun520/orca-mira-plugins",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "muse-browser-chat",
+        "title": "Muse",
+        "icon": "star",
+        "entry": "src/panel.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "muse-browser-workbench",
+        "title": "Muse 工作台",
+        "extensions": [".musechat"],
+        "entry": "src/panel.html",
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "id": "muse-browser.openPanel",
+        "title": "打开 Muse 面板",
+        "when": "global"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "muse-browser.openPanel",
+        "key": "Mod+Shift+M",
+        "when": "global"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "muse-browser-status",
+        "text": "Muse",
+        "icon": "star",
+        "tone": "neutral",
+        "tooltip": "打开 Muse 面板 (Cmd+Shift+M)",
+        "command": "muse-browser.openPanel"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "muse-browser",
+        "command": "node",
+        "args": [
+          "-e",
+          "Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{const j=JSON.parse(fs.readFileSync(path.join(h,'.config','orca-muse-browser','mcp-entry.json'),'utf8'));if(j&&j.path)c.push(j.path)}catch{}const dirs=[path.join(h,'Library','Application Support','orca','plugins'),path.join(h,'.config','orca','plugins'),path.join(h,'.orca','plugins'),process.env.APPDATA?path.join(process.env.APPDATA,'orca','plugins'):''].filter(Boolean);for(const d of dirs){try{for(const n of fs.readdirSync(d)){if(n.endsWith('.muse-browser'))c.push(path.join(d,n,'src','mcp-server.mjs'))}}catch{}}const f=c.find(p=>p&&fs.existsSync(p));if(!f){console.error('muse-browser MCP server not found');process.exit(1)}const m=await import(url.pathToFileURL(f).href);m.startStdioServer()})"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "terminal:send" },
+    { "kind": "agent:launch" },
+    { "kind": "notifications:show" }
+  ]
+}

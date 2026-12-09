@@ -1,0 +1,29 @@
+{
+  "id": "disk-cleaner",
+  "kind": "app",
+  "title": "空间清理台",
+  "summary": "搭配全局 disk-cleaner 安全 MCP：一键让智能体扫描本机磁盘、查看三档分级报告，并按需把纯缓存安全移入废纸篓",
+  "icon": "清",
+  "color": "amber",
+  "ui": {
+    "root": "apps/disk-cleaner",
+    "entry": "index.html",
+    "minWidth": 380
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "files:read",
+    "files:write",
+    "items:write",
+    "agents:run"
+  ],
+  "targets": {
+    "folders": ["app-data/disk-cleaner"]
+  },
+  "commands": [
+    { "id": "open-cleaner", "title": "空间清理台：打开存储体检面板" },
+    { "id": "expand-cleaner", "title": "空间清理台：展开宽屏" }
+  ],
+  "audience": { "to": "members" }
+}

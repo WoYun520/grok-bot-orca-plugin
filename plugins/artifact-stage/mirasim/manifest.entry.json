@@ -1,0 +1,28 @@
+{
+  "id": "artifact-stage",
+  "kind": "app",
+  "title": "产物预览台",
+  "summary": "在 Mirasim 侧栏与双栏大屏实时预览空间内的图片、HTML 网页、Markdown 与代码产物，支持一键转事项或派发智能体继续修改",
+  "icon": "展",
+  "color": "green",
+  "ui": {
+    "root": "apps/artifact-stage",
+    "entry": "index.html",
+    "minWidth": 400
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "files:read",
+    "items:write",
+    "agents:run"
+  ],
+  "targets": {
+    "folders": ["."]
+  },
+  "commands": [
+    { "id": "open-stage", "title": "产物预览台：打开侧栏" },
+    { "id": "expand-stage", "title": "产物预览台：展开双栏大屏" }
+  ],
+  "audience": { "to": "members" }
+}

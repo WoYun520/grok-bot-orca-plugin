@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Muse 联动台</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="row">
+        <span class="badge">MCP 已对接</span>
+        <span class="sub">复用 Chrome / 后台静默版 Muse</span>
+      </div>
+      <div class="row">
+        <button class="icon-btn" id="expandBtn" type="button" title="展开宽屏">⤢</button>
+        <button class="icon-btn" id="refreshBtn" type="button" title="刷新空间归档">↻</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-title">向 Muse 提问（自动调用 muse_ask MCP）</div>
+      <textarea class="input" id="askInput" rows="2" placeholder="输入想问 Muse 的内容，或粘贴 sandbox:// 文件路径…"></textarea>
+      <div class="btn-row">
+        <button class="btn primary" id="askBtn" type="button">发给 Muse 并归档</button>
+        <button class="btn" id="listChatsBtn" type="button">同步 Muse 对话清单</button>
+        <button class="btn" id="statusBtn" type="button">检查 Muse 连接</button>
+      </div>
+    </section>
+
+    <section class="archive-wrap">
+      <div class="section-head">
+        <span>已同步到空间的 Muse 归档（app-data/muse-browser/）</span>
+        <span class="sub" id="archiveCount">0 份</span>
+      </div>
+      <div class="archive-list" id="archiveList"></div>
+      <div class="preview-box hidden" id="previewBox">
+        <div class="preview-head">
+          <strong id="previewTitle"></strong>
+          <div class="row">
+            <button class="btn" id="copyPreviewBtn" type="button">复制</button>
+            <button class="btn primary" id="toItemBtn" type="button">转成事项</button>
+          </div>
+        </div>
+        <pre class="preview-pre" id="previewPre"></pre>
+      </div>
+    </section>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

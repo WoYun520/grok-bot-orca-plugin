@@ -1,0 +1,29 @@
+{
+  "id": "muse-browser",
+  "kind": "app",
+  "title": "Muse 联动台",
+  "summary": "搭配全局 muse-browser MCP：一键向浏览器版 Muse 提问、同步对话清单、拉取 sandbox:// 文件并归档到空间，支持转事项与派发执行",
+  "icon": "M",
+  "color": "violet",
+  "ui": {
+    "root": "apps/muse-browser",
+    "entry": "index.html",
+    "minWidth": 380
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "files:read",
+    "files:write",
+    "items:write",
+    "agents:run"
+  ],
+  "targets": {
+    "folders": ["app-data/muse-browser"]
+  },
+  "commands": [
+    { "id": "open-muse", "title": "Muse：打开联动台" },
+    { "id": "expand-muse", "title": "Muse：展开宽屏归档台" }
+  ],
+  "audience": { "to": "members" }
+}

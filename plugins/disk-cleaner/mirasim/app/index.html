@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>空间清理台</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="row">
+        <span class="badge">安全防误删 MCP</span>
+        <span class="sub">默认移入废纸篓 · 不碰系统与配置目录</span>
+      </div>
+      <div class="row">
+        <button class="icon-btn" id="expandBtn" type="button" title="展开宽屏">⤢</button>
+        <button class="icon-btn" id="refreshBtn" type="button" title="刷新体检报告">↻</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-title">一键本机存储体检与安全清理</div>
+      <div class="btn-grid">
+        <button class="btn primary" id="scanBtn" type="button">🔍 只读扫描本机空间</button>
+        <button class="btn safe" id="cleanSafeBtn" type="button">🟢 清理「放心清」纯缓存（移入废纸篓）</button>
+        <button class="btn" id="largeBtn" type="button">🔴 排查本机大文件 Top 25（仅查看）</button>
+      </div>
+    </section>
+
+    <section class="report-wrap">
+      <div class="section-head">
+        <span>历史体检报告（app-data/disk-cleaner/）</span>
+        <span class="sub" id="reportCount">0 份</span>
+      </div>
+      <div class="report-list" id="reportList"></div>
+      <div class="preview-box hidden" id="previewBox">
+        <div class="preview-head">
+          <strong id="previewTitle"></strong>
+          <button class="btn" id="toItemBtn" type="button">转成清理待办</button>
+        </div>
+        <pre class="preview-pre" id="previewPre"></pre>
+      </div>
+    </section>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>
