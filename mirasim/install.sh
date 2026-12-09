@@ -6,6 +6,7 @@ DEFAULT_INSTALL_DIR="${ORCA_MIRA_INSTALL_DIR:-${HOME}/.mirasim/extensions/orca-m
 
 ONLY="all"
 WORKSPACE=""
+AGENT_NAME="antigravity"
 INTERNAL_NET="0"
 SKIP_MCP="0"
 RUN_LOGIN="0"
@@ -21,6 +22,7 @@ Install one or all Mirasim Space Apps & shared global MCP servers from orca-mira
 
 Options:
   --only <list>       Comma-separated subset: grok-bot,artifact-stage,muse-browser,disk-cleaner (default: all)
+  --agent <name>      Default agent for Space Apps' agents.run: antigravity | claude | codex (default: antigravity)
   --workspace <dir>   Target Mirasim workspace path (optional; defaults to Mirasim's space apps workspace)
   --internal-net      Use internal:api2.cursor.sh for grok-bot (Clash / Mihomo Fake-IP users)
   --skip-mcp          Skip registering global MCP servers
@@ -33,6 +35,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --only) ONLY="${2:?--only requires a value}"; shift 2 ;;
+    --agent) AGENT_NAME="${2:?--agent requires a value}"; shift 2 ;;
     --workspace) WORKSPACE="${2:?--workspace requires a value}"; shift 2 ;;
     --internal-net) INTERNAL_NET="1"; shift ;;
     --skip-mcp) SKIP_MCP="1"; shift ;;
@@ -137,9 +140,9 @@ install_space_app() {
   mkdir -p "$target_dir"
   cp -R "${mira_dir}/app/"* "$target_dir/"
 
-  "$NODE_BIN" - "${ws}/.mirasim/publish.json" "${mira_dir}/manifest.entry.json" "$slug" "$INTERNAL_NET" <<'NODE'
+  "$NODE_BIN" - "${ws}/.mirasim/publish.json" "${mira_dir}/manifest.entry.json" "$slug" "$INTERNAL_NET" "$AGENT_NAME" <<'NODE'
 const fs = require('node:fs');
-const [publishPath, templatePath, appId, internalNet] = process.argv.slice(2);
+const [publishPath, templatePath, appId, internalNet, agentName] = process.argv.slice(2);
 const pub = fs.existsSync(publishPath)
   ? JSON.parse(fs.readFileSync(publishPath, 'utf8'))
   : { version: 1, items: [] };
@@ -147,6 +150,9 @@ if (!Array.isArray(pub.items)) pub.items = [];
 const entry = JSON.parse(fs.readFileSync(templatePath, 'utf8'));
 entry.id = appId;
 entry.ui = { ...(entry.ui || {}), root: `apps/${appId}` };
+if (agentName && Array.isArray(entry.permissions) && entry.permissions.includes('agents:run')) {
+  entry.agent = { ...(entry.agent || {}), agent: agentName };
+}
 if (entry.functions && entry.functions.entry) {
   entry.functions = { ...entry.functions, entry: `apps/${appId}/functions.js` };
   if (appId === 'grok-bot' && Array.isArray(entry.functions.net)) {

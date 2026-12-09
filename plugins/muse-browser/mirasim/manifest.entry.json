@@ -17,6 +17,9 @@
     "items:write",
     "agents:run"
   ],
+  "agent": {
+    "agent": "antigravity"
+  },
   "targets": {
     "folders": ["app-data/muse-browser"]
   },

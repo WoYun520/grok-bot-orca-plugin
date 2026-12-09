@@ -16,6 +16,9 @@
     "files:read",
     "agents:run"
   ],
+  "agent": {
+    "agent": "antigravity"
+  },
   "targets": {
     "folders": ["app-data/disk-cleaner"]
   },
