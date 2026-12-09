@@ -1,0 +1,45 @@
+{
+  "id": "disk-cleaner",
+  "kind": "app",
+  "title": "空间清理台",
+  "summary": "0 Token 本地直连本机存储体检与安全清理：三档安全分级、Finder 定位、默认移入废纸篓防误删与一键清空废纸篓",
+  "icon": "清",
+  "color": "amber",
+  "ui": {
+    "root": "apps/disk-cleaner",
+    "entry": "index.html",
+    "minWidth": 380
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "files:read",
+    "files:write"
+  ],
+  "targets": {
+    "folders": ["app-data/disk-cleaner"]
+  },
+  "functions": {
+    "entry": "apps/disk-cleaner/functions.js",
+    "timeoutSec": 20
+  },
+  "commands": [
+    { "id": "open-cleaner", "title": "空间清理台：打开存储体检面板" },
+    { "id": "expand-cleaner", "title": "空间清理台：展开宽屏" }
+  ],
+  "tools": [
+    {
+      "run": "listReports",
+      "description": "获取最近一次回传到空间清理台的本机磁盘总览与可清理汇总",
+      "args": {},
+      "returns": "{hasScan, updatedAt, overview, totals, itemCount}"
+    },
+    {
+      "run": "readReport",
+      "description": "读取最近一次扫描到的三档可清理项目明细",
+      "args": {},
+      "returns": "{ok, overview, items, lastClean}"
+    }
+  ],
+  "audience": { "to": "members" }
+}

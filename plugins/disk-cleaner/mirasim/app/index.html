@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>空间清理台</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="row">
+        <span class="badge" id="freePill">直连就绪</span>
+        <span class="sub">0 Token · 默认移废纸篓</span>
+      </div>
+      <div class="row">
+        <button class="btn mini" id="emptyTrashBtn" type="button">🗑 清空废纸篓</button>
+        <button class="icon-btn" id="expandBtn" type="button" title="展开宽屏">⤢</button>
+      </div>
+    </header>
+
+    <div class="live-bar hidden" id="liveBar">
+      <span class="pulse"></span>
+      <span id="liveText" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">正在扫描本机存储…</span>
+      <button class="btn mini" id="cancelBusyBtn" type="button" title="取消等待">✕</button>
+    </div>
+
+    <section class="card">
+      <div class="health-top">
+        <span class="avail-big" id="availBig">点击下方扫描空间</span>
+        <span class="sub" id="totalSub"></span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="barFill" style="width:0%"></div></div>
+      <div class="btn-row">
+        <button class="btn primary" id="scanBtn" type="button">🔍 重新扫描空间</button>
+        <button class="btn safe" id="cleanSafeBtn" type="button">🟢 一键清「放心清」进废纸篓</button>
+      </div>
+    </section>
+
+    <div class="tier-tabs">
+      <button class="tab active" data-tier="safe" type="button">🟢 放心清 (<span id="safeTotal">--</span>)</button>
+      <button class="tab" data-tier="review" type="button">🟡 建议确认 (<span id="reviewTotal">--</span>)</button>
+      <button class="tab" data-tier="large" type="button">🔴 大文件 (<span id="largeTotal">--</span>)</button>
+    </div>
+
+    <div class="feed" id="itemsFeed">
+      <div class="empty">点击「🔍 重新扫描空间」，0 Token 秒级直连扫描本机存储并按三档分级展示。</div>
+    </div>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

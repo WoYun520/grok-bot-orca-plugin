@@ -1,0 +1,1151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>空间清理台</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: var(--orca-background, #ffffff);
+      --fg: var(--orca-foreground, #0f172a);
+      --card: var(--orca-card, #ffffff);
+      --muted: var(--orca-muted, #f4f5f7);
+      --muted-fg: var(--orca-muted-foreground, #64748b);
+      --border: var(--orca-border, #e2e8f0);
+      --accent: var(--orca-accent, #f1f5f9);
+      --primary: var(--orca-primary, #111827);
+      --primary-fg: var(--orca-primary-foreground, #ffffff);
+      --safe: #15803d;
+      --safe-bg: #ecfdf5;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px 8px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--muted);
+      color: var(--muted-fg);
+      white-space: nowrap;
+    }
+    .pill.danger { background: var(--danger-bg); color: var(--danger); }
+    .pill.safe { background: var(--safe-bg); color: var(--safe); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 7px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-fg);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      transition: background 120ms, color 120ms;
+    }
+    .icon-btn:hover { background: var(--accent); color: var(--fg); }
+
+    /* Main responsive container */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .summary-col {
+      padding: 10px 12px 8px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .list-col {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .cat-list { display: none; }
+
+    @media (min-width: 720px) {
+      .workspace { flex-direction: row; }
+      .summary-col {
+        width: 310px;
+        flex-shrink: 0;
+        border-bottom: none;
+        border-right: 1px solid var(--border);
+        overflow-y: auto;
+        padding: 14px;
+      }
+      .cat-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      #expandWideBtn { display: none !important; }
+    }
+
+    /* Disk Health Card */
+    .health-card {
+      border: 1px solid var(--border);
+      background: var(--card);
+      border-radius: 11px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .health-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .avail-big {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .avail-big.urgent { color: var(--danger); }
+    .avail-sub {
+      font-size: 11.5px;
+      color: var(--muted-fg);
+      font-weight: 500;
+    }
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--muted);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: #2563eb;
+      transition: width 300ms ease;
+    }
+    .bar-fill.urgent { background: #dc2626; }
+    .bar-fill.warn { background: #d97706; }
+    .bar-fill.good { background: #16a34a; }
+    .health-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--muted-fg);
+    }
+    .quick-safe-btn {
+      width: 100%;
+      border: 1px solid #bbf7d0;
+      background: var(--safe-bg);
+      color: var(--safe);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: filter 120ms;
+    }
+    .quick-safe-btn:hover { filter: brightness(0.96); }
+
+    /* Category summary cards (wide mode) */
+    .cat-section-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted-fg);
+      margin-top: 6px;
+      padding: 0 2px;
+    }
+    .cat-btn {
+      width: 100%;
+      flex-shrink: 0;
+      text-align: left;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      border-radius: 9px;
+      padding: 8px 10px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .cat-btn:hover { background: var(--accent); }
+    .cat-btn.active { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; }
+    .cat-left { min-width: 0; }
+    .cat-name { font-size: 12px; font-weight: 700; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cat-count { font-size: 11px; color: var(--muted-fg); }
+    .cat-size { font-size: 12px; font-weight: 700; flex-shrink: 0; }
+
+    /* Tier tabs */
+    .tier-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+    .tier-tab {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted-fg);
+      border-radius: 8px;
+      padding: 6px 4px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      transition: all 120ms;
+    }
+    .tier-tab:hover { color: var(--fg); border-color: #94a3b8; }
+    .tier-tab.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+    }
+    .tier-tab-title { font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+    .tier-tab-size { font-size: 10.5px; opacity: 0.85; font-weight: 600; }
+
+    /* Sub-banner / alerts */
+    .info-banner {
+      padding: 7px 12px;
+      font-size: 11.5px;
+      color: var(--muted-fg);
+      background: var(--muted);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .trash-confirm-bar {
+      display: none;
+      padding: 9px 12px;
+      background: var(--warn-bg);
+      border-bottom: 1px solid #fde68a;
+      color: var(--warn);
+      font-size: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .trash-confirm-bar.open { display: flex; }
+    .result-banner {
+      display: none;
+      padding: 9px 12px;
+      background: var(--safe-bg);
+      border-bottom: 1px solid #bbf7d0;
+      color: var(--safe);
+      font-size: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .result-banner.open { display: flex; }
+
+    /* Items feed */
+    .items-feed {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .item-card {
+      width: 100%;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      background: var(--card);
+      border-radius: 10px;
+      padding: 9px 10px;
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      transition: border-color 120ms, background 120ms;
+    }
+    .item-card:hover { border-color: #94a3b8; }
+    .item-card.checked {
+      border-color: #2563eb;
+      background: color-mix(in srgb, #2563eb 4%, var(--card));
+    }
+    .item-check {
+      margin-top: 2px;
+      width: 16px;
+      height: 16px;
+      accent-color: #2563eb;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .item-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .item-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .item-title-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .item-name {
+      font-size: 12.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tag {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+    .tag-safe { background: var(--safe-bg); color: var(--safe); }
+    .tag-review { background: var(--warn-bg); color: var(--warn); }
+    .tag-large { background: var(--danger-bg); color: var(--danger); }
+    .item-size {
+      font-size: 12.5px;
+      font-weight: 800;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .item-sub {
+      font-size: 11px;
+      color: var(--muted-fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .item-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .item-cat {
+      font-size: 10.5px;
+      color: var(--muted-fg);
+    }
+    .mini-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .mini-btn:hover { background: var(--accent); }
+
+    /* Bottom action & confirmation dock */
+    .confirm-drawer {
+      display: none;
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--muted);
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .confirm-drawer.open { display: flex; }
+    .confirm-text { font-size: 12px; font-weight: 600; color: var(--fg); }
+    .perm-opt {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--muted-fg);
+      cursor: pointer;
+    }
+    .confirm-btns { display: flex; gap: 6px; justify-content: flex-end; }
+
+    .action-dock {
+      padding: 9px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .sel-summary {
+      font-size: 12px;
+      color: var(--muted-fg);
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sel-summary strong { color: var(--fg); }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--accent); }
+    .btn.primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+    }
+    .btn.danger {
+      background: var(--danger);
+      color: #ffffff;
+      border-color: var(--danger);
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .empty {
+      margin: auto;
+      text-align: center;
+      padding: 32px 16px;
+      color: var(--muted-fg);
+      max-width: 280px;
+    }
+    .empty h3 { font-size: 14px; color: var(--fg); margin-bottom: 6px; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 58px;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.92);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms;
+      z-index: 80;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-title">空间清理台</span>
+        <span class="pill" id="headerPill">检测中…</span>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="emptyTrashBtn" type="button" title="清空 macOS 废纸篓以立即释放硬盘空间">🗑 清空废纸篓</button>
+        <button class="icon-btn" id="expandWideBtn" type="button" title="在主区展开双栏大屏">⤢</button>
+        <button class="icon-btn" id="rescanBtn" type="button" title="重新扫描本机存储">↻</button>
+      </div>
+    </header>
+
+    <div class="trash-confirm-bar" id="trashConfirmBar">
+      <span>确认清空 macOS 废纸篓？清空后废纸篓里的文件无法恢复。</span>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="mini-btn" id="cancelTrashBtn" type="button">取消</button>
+        <button class="mini-btn" id="confirmTrashBtn" type="button" style="background:#dc2626;color:#fff;border-color:#dc2626;">确认清空</button>
+      </div>
+    </div>
+
+    <div class="result-banner" id="resultBanner">
+      <span id="resultBannerText"></span>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="mini-btn" id="resultEmptyTrashBtn" type="button" style="display:none;background:#15803d;color:#fff;border-color:#15803d;">清空废纸篓</button>
+        <button class="mini-btn" id="closeResultBtn" type="button">知道了</button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <aside class="summary-col">
+        <div class="health-card">
+          <div class="health-top">
+            <span class="avail-big" id="availBig">-- GB 可用</span>
+            <span class="avail-sub" id="totalSub">读取磁盘中…</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" id="barFill" style="width:0%"></div>
+          </div>
+          <div class="health-foot">
+            <span id="scanMeta">准备扫描…</span>
+            <span id="reclaimedBadge"></span>
+          </div>
+          <button class="quick-safe-btn" id="quickSafeBtn" type="button" style="display:none;">
+            <span>🟢 一键勾选全部「放心清」</span>
+            <span id="quickSafeSize">0 MB</span>
+          </button>
+        </div>
+
+        <div class="cat-list" id="catList"></div>
+      </aside>
+
+      <main class="list-col">
+        <div class="tier-tabs" id="tierTabs">
+          <button class="tier-tab active" data-tier="safe" type="button">
+            <span class="tier-tab-title">🟢 放心清</span>
+            <span class="tier-tab-size" id="tabSafeSize">--</span>
+          </button>
+          <button class="tier-tab" data-tier="review" type="button">
+            <span class="tier-tab-title">🟡 建议确认</span>
+            <span class="tier-tab-size" id="tabReviewSize">--</span>
+          </button>
+          <button class="tier-tab" data-tier="large" type="button">
+            <span class="tier-tab-title">🔴 大文件</span>
+            <span class="tier-tab-size" id="tabLargeSize">--</span>
+          </button>
+        </div>
+
+        <div class="info-banner">
+          <span id="tierDesc">纯缓存与临时文件，清理后自动重建，默认移入废纸篓可随时恢复</span>
+          <button class="mini-btn" id="selectTierBtn" type="button">全选本页</button>
+        </div>
+
+        <div class="items-feed" id="itemsFeed">
+          <div class="empty">
+            <h3>正在扫描本机存储空间…</h3>
+            <p>按安全等级分类检测浏览器缓存、开发缓存、本地大模型与大文件，通常 3～8 秒完成。</p>
+          </div>
+        </div>
+
+        <div class="confirm-drawer" id="confirmDrawer">
+          <div class="confirm-text" id="confirmText"></div>
+          <label class="perm-opt" id="permOptWrap" style="display:none;">
+            <input type="checkbox" id="permCheckbox" />
+            <span>纯缓存直接彻底清理（立即释放硬盘空间，不经过废纸篓）</span>
+          </label>
+          <div class="confirm-btns">
+            <button class="btn" id="cancelCleanBtn" type="button">取消</button>
+            <button class="btn primary" id="confirmCleanBtn" type="button">确认清理</button>
+          </div>
+        </div>
+
+        <div class="action-dock">
+          <div class="sel-summary" id="selSummary">勾选需要清理的项目（默认移入废纸篓）</div>
+          <button class="btn primary" id="cleanTriggerBtn" type="button" disabled>移入废纸篓</button>
+        </div>
+      </main>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (() => {
+      const state = {
+        scanning: false,
+        cleaning: false,
+        overview: null,
+        categories: [],
+        items: [],
+        totals: { safeBytes: 0, reviewBytes: 0, largeBytes: 0 },
+        totalReclaimedBytes: 0,
+        durationMs: 0,
+        activeTier: 'safe', // 'safe' | 'review' | 'large'
+        activeCategoryId: null,
+        selectedIds: new Set(),
+        confirmOpen: false,
+      };
+
+      const el = {
+        headerPill: document.getElementById('headerPill'),
+        emptyTrashBtn: document.getElementById('emptyTrashBtn'),
+        expandWideBtn: document.getElementById('expandWideBtn'),
+        rescanBtn: document.getElementById('rescanBtn'),
+        trashConfirmBar: document.getElementById('trashConfirmBar'),
+        cancelTrashBtn: document.getElementById('cancelTrashBtn'),
+        confirmTrashBtn: document.getElementById('confirmTrashBtn'),
+        resultBanner: document.getElementById('resultBanner'),
+        resultBannerText: document.getElementById('resultBannerText'),
+        resultEmptyTrashBtn: document.getElementById('resultEmptyTrashBtn'),
+        closeResultBtn: document.getElementById('closeResultBtn'),
+        availBig: document.getElementById('availBig'),
+        totalSub: document.getElementById('totalSub'),
+        barFill: document.getElementById('barFill'),
+        scanMeta: document.getElementById('scanMeta'),
+        reclaimedBadge: document.getElementById('reclaimedBadge'),
+        quickSafeBtn: document.getElementById('quickSafeBtn'),
+        quickSafeSize: document.getElementById('quickSafeSize'),
+        catList: document.getElementById('catList'),
+        tierTabs: document.getElementById('tierTabs'),
+        tabSafeSize: document.getElementById('tabSafeSize'),
+        tabReviewSize: document.getElementById('tabReviewSize'),
+        tabLargeSize: document.getElementById('tabLargeSize'),
+        tierDesc: document.getElementById('tierDesc'),
+        selectTierBtn: document.getElementById('selectTierBtn'),
+        itemsFeed: document.getElementById('itemsFeed'),
+        confirmDrawer: document.getElementById('confirmDrawer'),
+        confirmText: document.getElementById('confirmText'),
+        permOptWrap: document.getElementById('permOptWrap'),
+        permCheckbox: document.getElementById('permCheckbox'),
+        cancelCleanBtn: document.getElementById('cancelCleanBtn'),
+        confirmCleanBtn: document.getElementById('confirmCleanBtn'),
+        selSummary: document.getElementById('selSummary'),
+        cleanTriggerBtn: document.getElementById('cleanTriggerBtn'),
+        toast: document.getElementById('toast'),
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        el.toast.textContent = msg;
+        el.toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2400);
+      }
+
+      function sleep(ms) {
+        return new Promise((r) => setTimeout(r, ms));
+      }
+
+      function cleanJson(val) {
+        if (val === undefined) return undefined;
+        if (val === null || typeof val !== 'object') return val;
+        if (Array.isArray(val)) return val.map(cleanJson).filter((v) => v !== undefined);
+        const out = {};
+        for (const [k, v] of Object.entries(val)) {
+          if (v !== undefined) out[k] = cleanJson(v);
+        }
+        return out;
+      }
+
+      async function req(name, input, opts) {
+        const cleaned = input !== undefined ? cleanJson(input) : {};
+        for (let attempt = 0; attempt <= 4; attempt++) {
+          try {
+            return opts ? await orca.plugin.request(name, cleaned, opts) : await orca.plugin.request(name, cleaned);
+          } catch (err) {
+            const isLimit = err?.code === 'rate_limited' || /rate.?limit|请求过多/i.test(String(err?.message || err));
+            if (!isLimit || attempt === 4) throw err;
+            const waitMs = Math.max(Number(err?.retryAfterMs || 0), 400 * (attempt + 1));
+            await sleep(waitMs);
+          }
+        }
+        return null;
+      }
+
+      function esc(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function formatBytes(bytes) {
+        const n = Number(bytes || 0);
+        if (n <= 0) return '0 B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+        if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+        const gb = n / (1024 * 1024 * 1024);
+        return (gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)) + ' GB';
+      }
+
+      function formatAgo(ms) {
+        if (!ms) return '';
+        const diff = Math.max(0, Date.now() - Number(ms));
+        const days = Math.floor(diff / (24 * 3600 * 1000));
+        if (days < 1) return '今天';
+        if (days < 30) return days + ' 天前';
+        const months = Math.floor(days / 30);
+        if (months < 12) return months + ' 个月前';
+        return Math.floor(months / 12) + ' 年前';
+      }
+
+      function getVisibleItems() {
+        return state.items.filter((it) => {
+          if (state.activeCategoryId) return it.categoryId === state.activeCategoryId;
+          return it.tier === state.activeTier;
+        });
+      }
+
+      function getSelectedItems() {
+        return state.items.filter((it) => state.selectedIds.has(it.id));
+      }
+
+      function renderOverview() {
+        const ov = state.overview;
+        if (!ov || !ov.totalBytes) {
+          el.headerPill.textContent = '检测中…';
+          el.headerPill.className = 'pill';
+          return;
+        }
+        const availGb = ov.availBytes / (1024 * 1024 * 1024);
+        const urgent = availGb < 20;
+        const warn = !urgent && availGb < 50;
+
+        el.headerPill.textContent = '剩余 ' + formatBytes(ov.availBytes);
+        el.headerPill.className = 'pill ' + (urgent ? 'danger' : warn ? 'warn' : 'safe');
+
+        el.availBig.textContent = formatBytes(ov.availBytes) + ' 可用';
+        el.availBig.className = 'avail-big' + (urgent ? ' urgent' : '');
+        el.totalSub.textContent = '共 ' + formatBytes(ov.totalBytes) + ' · 已用 ' + ov.usedPct + '%';
+
+        el.barFill.style.width = Math.min(100, Math.max(2, ov.usedPct)) + '%';
+        el.barFill.className = 'bar-fill ' + (urgent ? 'urgent' : warn ? 'warn' : 'good');
+
+        el.scanMeta.textContent = state.scanning
+          ? '正在深度扫描…'
+          : '已发现 ' + state.items.length + ' 项可清理' + (state.durationMs ? ' · ' + (state.durationMs / 1000).toFixed(1) + 's' : '');
+        el.reclaimedBadge.textContent =
+          state.totalReclaimedBytes > 0 ? '累计释放 ' + formatBytes(state.totalReclaimedBytes) : '';
+
+        if (state.totals.safeBytes > 0 && !state.scanning) {
+          el.quickSafeBtn.style.display = 'flex';
+          el.quickSafeSize.textContent = '+' + formatBytes(state.totals.safeBytes);
+        } else {
+          el.quickSafeBtn.style.display = 'none';
+        }
+      }
+
+      function renderCategories() {
+        if (!state.categories.length) {
+          el.catList.innerHTML = '';
+          return;
+        }
+        const tierEmoji = { safe: '🟢', review: '🟡', large: '🔴' };
+        el.catList.innerHTML =
+          '<div class="cat-section-label">按空间占用排序</div>' +
+          state.categories
+            .map((c) => {
+              const active = state.activeCategoryId === c.id ? ' active' : '';
+              return (
+                '<button class="cat-btn' + active + '" data-cat-id="' + esc(c.id) + '" data-cat-tier="' + esc(c.tier) + '" type="button">' +
+                '<div class="cat-left">' +
+                '<span class="cat-name">' + tierEmoji[c.tier] + ' ' + esc(c.name) + '</span>' +
+                '<span class="cat-count">' + c.itemCount + ' 项</span>' +
+                '</div>' +
+                '<span class="cat-size">' + esc(formatBytes(c.totalBytes)) + '</span>' +
+                '</button>'
+              );
+            })
+            .join('');
+      }
+
+      function renderTabsAndList() {
+        el.tabSafeSize.textContent = formatBytes(state.totals.safeBytes);
+        el.tabReviewSize.textContent = formatBytes(state.totals.reviewBytes);
+        el.tabLargeSize.textContent = formatBytes(state.totals.largeBytes);
+
+        el.tierTabs.querySelectorAll('.tier-tab').forEach((btn) => {
+          btn.classList.toggle('active', !state.activeCategoryId && btn.getAttribute('data-tier') === state.activeTier);
+        });
+
+        const descMap = {
+          safe: '纯缓存与临时文件，清理后自动重建，默认移入废纸篓可随时恢复',
+          review: '本地 AI 模型、旧安装包与沉睡依赖，确认不再需要再勾选',
+          large: '超过 50 MB 的单个大文件（绝不自动勾选，建议先点 Finder 确认）',
+        };
+        if (state.activeCategoryId) {
+          const cat = state.categories.find((c) => c.id === state.activeCategoryId);
+          el.tierDesc.textContent = cat ? cat.name + '：' + cat.description : descMap[state.activeTier];
+        } else {
+          el.tierDesc.textContent = descMap[state.activeTier];
+        }
+
+        const list = getVisibleItems();
+        // Large files should be picked one-by-one deliberately, hide "全选本页" on large tier
+        el.selectTierBtn.style.display = state.activeTier === 'large' && !state.activeCategoryId ? 'none' : 'inline-block';
+        const allVisibleSelected = list.length > 0 && list.every((i) => state.selectedIds.has(i.id));
+        el.selectTierBtn.textContent = allVisibleSelected ? '取消全选' : '全选本页';
+
+        if (state.scanning) {
+          el.itemsFeed.innerHTML =
+            '<div class="empty"><h3>正在扫描本机存储空间…</h3><p>正在检测浏览器缓存、开发缓存、大模型目录与大文件，请稍候几秒。</p></div>';
+          return;
+        }
+
+        if (!list.length) {
+          el.itemsFeed.innerHTML =
+            '<div class="empty"><h3>这一项很干净 ✨</h3><p>当前分类下没有发现占用明显空间的项目，可以切换其他标签看看。</p></div>';
+          return;
+        }
+
+        el.itemsFeed.innerHTML = list
+          .map((it) => {
+            const checked = state.selectedIds.has(it.id);
+            const ago = formatAgo(it.mtimeMs);
+            return (
+              '<div class="item-card' + (checked ? ' checked' : '') + '" data-card-id="' + esc(it.id) + '">' +
+              '<input class="item-check" type="checkbox" data-check-id="' + esc(it.id) + '"' + (checked ? ' checked' : '') + ' />' +
+              '<div class="item-main">' +
+              '<div class="item-row-top">' +
+              '<div class="item-title-group">' +
+              '<span class="tag tag-' + esc(it.tier) + '">' + esc(it.tag) + '</span>' +
+              '<span class="item-name" title="' + esc(it.name) + '">' + esc(it.name) + '</span>' +
+              '</div>' +
+              '<span class="item-size">' + esc(formatBytes(it.sizeBytes)) + '</span>' +
+              '</div>' +
+              '<div class="item-sub" title="' + esc(it.fullPath) + '">' + esc(it.subtitle) + '</div>' +
+              '<div class="item-foot">' +
+              '<span class="item-cat">' + esc(it.categoryName) + (ago ? ' · ' + esc(ago) : '') + '</span>' +
+              '<button class="mini-btn" data-reveal-id="' + esc(it.id) + '" type="button">Finder 显示</button>' +
+              '</div>' +
+              '</div>' +
+              '</div>'
+            );
+          })
+          .join('');
+      }
+
+      function renderActionDock() {
+        const selected = getSelectedItems();
+        const totalSelBytes = selected.reduce((sum, i) => sum + i.sizeBytes, 0);
+        const allSafePerm = selected.length > 0 && selected.every((i) => i.tier === 'safe' && i.allowPermanent);
+
+        if (!selected.length) {
+          el.selSummary.innerHTML = '勾选需要清理的项目（默认移入废纸篓）';
+          el.cleanTriggerBtn.disabled = true;
+          el.cleanTriggerBtn.textContent = '移入废纸篓';
+          state.confirmOpen = false;
+        } else {
+          el.selSummary.innerHTML = '已选 <strong>' + selected.length + ' 项</strong> · 预计 <strong>' + esc(formatBytes(totalSelBytes)) + '</strong>';
+          el.cleanTriggerBtn.disabled = state.cleaning;
+          el.cleanTriggerBtn.textContent = state.cleaning ? '正在清理…' : '移入废纸篓 (' + formatBytes(totalSelBytes) + ')';
+        }
+
+        el.confirmDrawer.classList.toggle('open', state.confirmOpen && selected.length > 0);
+        if (state.confirmOpen && selected.length > 0) {
+          el.permOptWrap.style.display = allSafePerm ? 'flex' : 'none';
+          if (!allSafePerm) el.permCheckbox.checked = false;
+          const direct = allSafePerm && el.permCheckbox.checked;
+          el.confirmText.textContent = direct
+            ? '将直接彻底清理 ' + selected.length + ' 项纯缓存（约 ' + formatBytes(totalSelBytes) + '），立即腾出硬盘空间：'
+            : '将把 ' + selected.length + ' 项（约 ' + formatBytes(totalSelBytes) + '）移入 macOS 废纸篓，随时可还原：';
+          el.confirmCleanBtn.textContent = state.cleaning ? '正在执行…' : (direct ? '确认彻底清理' : '确认移入废纸篓');
+          el.confirmCleanBtn.className = 'btn ' + (direct ? 'danger' : 'primary');
+          el.confirmCleanBtn.disabled = state.cleaning;
+        }
+      }
+
+      function renderAll() {
+        renderOverview();
+        renderCategories();
+        renderTabsAndList();
+        renderActionDock();
+      }
+
+      async function runScan(silent) {
+        if (state.scanning) return;
+        state.scanning = true;
+        state.confirmOpen = false;
+        renderAll();
+        try {
+          const res = await req('disk.scan', { includeLargeFiles: true }, { timeoutMs: 45000 });
+          if (!res) return;
+          state.overview = res.overview;
+          state.categories = Array.isArray(res.categories) ? res.categories : [];
+          state.items = Array.isArray(res.items) ? res.items : [];
+          state.totals = res.totals || state.totals;
+          state.totalReclaimedBytes = Number(res.totalReclaimedBytes || 0);
+          state.durationMs = Number(res.durationMs || 0);
+          // Prune any previously selected IDs that no longer exist
+          const validIds = new Set(state.items.map((i) => i.id));
+          for (const id of Array.from(state.selectedIds)) {
+            if (!validIds.has(id)) state.selectedIds.delete(id);
+          }
+          if (!silent) showToast('扫描完成，共发现 ' + state.items.length + ' 项');
+        } catch (err) {
+          showToast('扫描失败：' + (err?.message || '请稍后重试'));
+        } finally {
+          state.scanning = false;
+          renderAll();
+        }
+      }
+
+      async function executeClean() {
+        const selected = getSelectedItems();
+        if (!selected.length || state.cleaning) return;
+        const allSafePerm = selected.every((i) => i.tier === 'safe' && i.allowPermanent);
+        const permanentSafeOnly = Boolean(allSafePerm && el.permCheckbox.checked);
+
+        state.cleaning = true;
+        renderActionDock();
+        try {
+          const res = await req(
+            'disk.clean',
+            { ids: selected.map((i) => i.id), permanentSafeOnly },
+            { timeoutMs: 60000 }
+          );
+          if (!res) return;
+          state.overview = res.overview;
+          state.totalReclaimedBytes = Number(res.totalReclaimedBytes || state.totalReclaimedBytes);
+          const cleanedSet = new Set(res.cleanedIds || []);
+          state.items = state.items.filter((i) => !cleanedSet.has(i.id));
+          for (const id of cleanedSet) state.selectedIds.delete(id);
+          state.confirmOpen = false;
+          el.permCheckbox.checked = false;
+
+          // Recompute totals & categories smoothly
+          const totals = { safeBytes: 0, reviewBytes: 0, largeBytes: 0 };
+          const catCounts = new Map();
+          for (const it of state.items) {
+            if (it.tier === 'safe') totals.safeBytes += it.sizeBytes;
+            else if (it.tier === 'review') totals.reviewBytes += it.sizeBytes;
+            else totals.largeBytes += it.sizeBytes;
+            const prev = catCounts.get(it.categoryId) || { bytes: 0, count: 0 };
+            prev.bytes += it.sizeBytes;
+            prev.count += 1;
+            catCounts.set(it.categoryId, prev);
+          }
+          state.totals = totals;
+          state.categories = state.categories
+            .map((c) => {
+              const s = catCounts.get(c.id);
+              return s ? { ...c, totalBytes: s.bytes, itemCount: s.count } : null;
+            })
+            .filter(Boolean);
+
+          if (res.cleanedCount > 0) {
+            el.resultBanner.classList.add('open');
+            if (res.mode === 'permanent') {
+              el.resultBannerText.textContent = '✅ 已彻底清理 ' + res.cleanedCount + ' 项纯缓存，释放约 ' + formatBytes(res.freedBytes);
+              el.resultEmptyTrashBtn.style.display = 'none';
+            } else {
+              el.resultBannerText.textContent = '✅ 已将 ' + res.cleanedCount + ' 项（约 ' + formatBytes(res.freedBytes) + '）移入废纸篓，点右侧清空立即释放空间';
+              el.resultEmptyTrashBtn.style.display = 'inline-block';
+            }
+          }
+          if (res.failedCount > 0) {
+            showToast('有 ' + res.failedCount + ' 项未能清理（可能正在占用中）');
+          }
+        } catch (err) {
+          showToast('清理出错：' + (err?.message || '请重试'));
+        } finally {
+          state.cleaning = false;
+          renderAll();
+        }
+      }
+
+      // Wire events
+      el.rescanBtn.addEventListener('click', () => void runScan(false));
+      el.expandWideBtn.addEventListener('click', async () => {
+        const res = await req('disk.openWorkbench', { tier: state.activeTier }).catch(() => null);
+        if (!res || !res.ok) showToast('打开大屏失败');
+      });
+
+      el.emptyTrashBtn.addEventListener('click', () => {
+        el.trashConfirmBar.classList.toggle('open');
+      });
+      el.resultEmptyTrashBtn.addEventListener('click', () => {
+        el.trashConfirmBar.classList.add('open');
+      });
+      el.cancelTrashBtn.addEventListener('click', () => {
+        el.trashConfirmBar.classList.remove('open');
+      });
+      el.closeResultBtn.addEventListener('click', () => {
+        el.resultBanner.classList.remove('open');
+      });
+      el.confirmTrashBtn.addEventListener('click', async () => {
+        el.trashConfirmBar.classList.remove('open');
+        showToast('正在清空废纸篓…');
+        const res = await req('disk.emptyTrash', {}, { timeoutMs: 60000 }).catch((e) => ({ ok: false, error: e?.message }));
+        if (res?.overview) state.overview = res.overview;
+        renderOverview();
+        if (res && res.ok) {
+          el.resultBanner.classList.remove('open');
+          showToast('废纸篓已清空，可用空间已刷新');
+        } else {
+          showToast(res?.error || '清空废纸篓失败');
+        }
+      });
+
+      el.quickSafeBtn.addEventListener('click', () => {
+        state.activeCategoryId = null;
+        state.activeTier = 'safe';
+        for (const it of state.items) {
+          if (it.tier === 'safe') state.selectedIds.add(it.id);
+        }
+        state.confirmOpen = true;
+        renderAll();
+      });
+
+      el.tierTabs.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-tier]');
+        if (!btn) return;
+        state.activeTier = btn.getAttribute('data-tier');
+        state.activeCategoryId = null;
+        renderAll();
+      });
+
+      el.catList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-cat-id]');
+        if (!btn) return;
+        const cid = btn.getAttribute('data-cat-id');
+        state.activeCategoryId = state.activeCategoryId === cid ? null : cid;
+        state.activeTier = btn.getAttribute('data-cat-tier') || state.activeTier;
+        renderAll();
+      });
+
+      el.selectTierBtn.addEventListener('click', () => {
+        const list = getVisibleItems();
+        if (!list.length) return;
+        const allSel = list.every((i) => state.selectedIds.has(i.id));
+        for (const i of list) {
+          if (allSel) state.selectedIds.delete(i.id);
+          else state.selectedIds.add(i.id);
+        }
+        renderTabsAndList();
+        renderActionDock();
+      });
+
+      el.itemsFeed.addEventListener('click', async (e) => {
+        const revBtn = e.target.closest('[data-reveal-id]');
+        if (revBtn) {
+          const id = revBtn.getAttribute('data-reveal-id');
+          const r = await req('disk.reveal', { id }).catch(() => null);
+          showToast(r && r.ok ? '已在 Finder 中显示' : '文件可能已移动');
+          return;
+        }
+        const chk = e.target.closest('[data-check-id]');
+        if (chk) {
+          const id = chk.getAttribute('data-check-id');
+          if (chk.checked) state.selectedIds.add(id);
+          else state.selectedIds.delete(id);
+          const card = chk.closest('.item-card');
+          if (card) card.classList.toggle('checked', chk.checked);
+          renderActionDock();
+          return;
+        }
+        const card = e.target.closest('[data-card-id]');
+        if (card) {
+          const id = card.getAttribute('data-card-id');
+          if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+          else state.selectedIds.add(id);
+          const input = card.querySelector('.item-check');
+          if (input) input.checked = state.selectedIds.has(id);
+          card.classList.toggle('checked', state.selectedIds.has(id));
+          renderActionDock();
+        }
+      });
+
+      el.cleanTriggerBtn.addEventListener('click', () => {
+        if (!state.selectedIds.size) return;
+        state.confirmOpen = !state.confirmOpen;
+        renderActionDock();
+      });
+      el.permCheckbox.addEventListener('change', () => renderActionDock());
+      el.cancelCleanBtn.addEventListener('click', () => {
+        state.confirmOpen = false;
+        renderActionDock();
+      });
+      el.confirmCleanBtn.addEventListener('click', () => void executeClean());
+
+      async function bootstrap() {
+        if (window.orca && orca.document && typeof orca.document.get === 'function') {
+          try {
+            const doc = await Promise.race([
+              orca.document.get(),
+              new Promise((r) => setTimeout(() => r(null), 250)),
+            ]);
+            const rawText = doc?.content?.kind === 'text' ? doc.content.text : typeof doc?.text === 'string' ? doc.text : '';
+            if (rawText) {
+              const parsed = JSON.parse(rawText);
+              if (parsed && (parsed.tier === 'safe' || parsed.tier === 'review' || parsed.tier === 'large')) {
+                state.activeTier = parsed.tier;
+              }
+            }
+          } catch {}
+        }
+        // Quick disk overview first so top card shows free space immediately (<100ms), then run full scan
+        const ovRes = await req('disk.overview', {}).catch(() => null);
+        if (ovRes?.overview) {
+          state.overview = ovRes.overview;
+          state.totalReclaimedBytes = Number(ovRes.totalReclaimedBytes || 0);
+          renderOverview();
+        }
+        await runScan(true);
+      }
+
+      void bootstrap();
+    })();
+  </script>
+</body>
+</html>

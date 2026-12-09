@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>产物预览台</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="list-pane">
+      <div class="topbar">
+        <div class="row">
+          <span class="pill" id="countPill">0</span>
+          <input class="search" id="searchInput" type="search" placeholder="搜索文件名或目录…" />
+        </div>
+        <div class="row">
+          <button class="icon-btn" id="expandBtn" type="button" title="展开双栏大屏">⤢</button>
+          <button class="icon-btn" id="refreshBtn" type="button" title="刷新空间产物">↻</button>
+        </div>
+      </div>
+      <div class="chips" id="filterRow">
+        <button class="chip active" data-kind="all" type="button">全部</button>
+        <button class="chip" data-kind="image" type="button">图片</button>
+        <button class="chip" data-kind="html" type="button">网页</button>
+        <button class="chip" data-kind="markdown" type="button">文档</button>
+        <button class="chip" data-kind="code" type="button">代码</button>
+      </div>
+      <div class="feed" id="feed"></div>
+    </aside>
+
+    <main class="stage-pane">
+      <div class="stage-head">
+        <div class="row" style="min-width:0;flex:1;">
+          <button class="btn back-btn" id="backBtn" type="button">← 返回</button>
+          <span class="stage-name" id="stageName">选择左侧产物预览</span>
+        </div>
+        <span class="pill" id="stageMeta"></span>
+      </div>
+      <div class="stage-toolbar" id="stageToolbar" style="display:none;"></div>
+      <div class="action-box hidden" id="dispatchBox">
+        <input class="search" id="dispatchNote" type="text" placeholder="写一句修改要求（可留空）…" />
+        <div class="row">
+          <button class="btn primary" id="runAgentBtn" type="button">派发给 Mirasim 修改</button>
+          <button class="btn" id="createItemBtn" type="button">转成空间事项</button>
+        </div>
+      </div>
+      <div class="stage-body" id="stageBody">
+        <div class="empty">
+          <h3>空间产物实时预览</h3>
+          <p>支持预览空间里的图片、HTML 网页（桌面/手机/源码切换）、Markdown 文档和代码，并可一键派发给 Mirasim 继续改。</p>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

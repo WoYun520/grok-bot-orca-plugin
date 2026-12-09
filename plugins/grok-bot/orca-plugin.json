@@ -9,8 +9,8 @@
     "url": "https://github.com/WoYun520"
   },
   "license": "MIT",
-  "repository": "https://github.com/WoYun520/grok-bot-orca-plugin",
-  "homepage": "https://github.com/WoYun520/grok-bot-orca-plugin",
+  "repository": "https://github.com/WoYun520/orca-mira-plugins",
+  "homepage": "https://github.com/WoYun520/orca-mira-plugins",
   "engines": {
     "orca": ">=1.4.291"
   },

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Muse 联动台</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="row" style="min-width:0;">
+        <span class="badge" id="statusBadge">直连就绪</span>
+        <span class="sub" id="statusSub">0 Token 本地直连</span>
+      </div>
+      <div class="row">
+        <button class="btn mini" id="syncChatsBtn" type="button">同步对话</button>
+        <button class="icon-btn" id="expandBtn" type="button" title="展开宽屏">⤢</button>
+      </div>
+    </header>
+
+    <div class="live-bar hidden" id="liveBar">
+      <span class="pulse"></span>
+      <span id="liveText" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">正在直连 Muse…</span>
+      <button class="btn mini" id="cancelBusyBtn" type="button" title="取消等待">✕</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="chats" type="button">💬 对话列表 (<span id="chatCount">0</span>)</button>
+      <button class="tab" data-tab="detail" type="button">📜 当前对话 / 回复</button>
+    </div>
+
+    <section class="pane" id="chatsPane">
+      <input class="search" id="searchInput" type="search" placeholder="搜索 Muse 对话标题…" />
+      <div class="list" id="chatList"></div>
+    </section>
+
+    <section class="pane hidden" id="detailPane">
+      <div class="detail-head">
+        <strong id="detailTitle" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">尚未选择对话</strong>
+        <div class="row">
+          <button class="btn mini" id="reloadChatBtn" type="button" style="display:none;">刷新记录</button>
+          <button class="btn mini" id="copyDetailBtn" type="button" style="display:none;">复制</button>
+          <button class="btn mini primary" id="toItemBtn" type="button" style="display:none;">转成事项</button>
+        </div>
+      </div>
+      <div class="detail-body" id="detailBody">
+        <div class="empty">点击左侧任意 Muse 对话即可直读聊天记录，或在下方直接发给 Muse（不消耗任何模型额度）。</div>
+      </div>
+    </section>
+
+    <footer class="composer">
+      <textarea class="input" id="askInput" rows="2" placeholder="发给 Muse（或粘贴 sandbox:// 文件路径）…0 Token 直发直回"></textarea>
+      <div class="composer-foot">
+        <span class="sub" id="targetHint">发送目标：Main chat（主对话）</span>
+        <button class="btn primary" id="askBtn" type="button">发送</button>
+      </div>
+    </footer>
+  </div>
+
+  <div class="file-modal hidden" id="fileModal">
+    <div class="file-sheet">
+      <div class="file-sheet-head">
+        <strong id="fileModalTitle" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">文件预览</strong>
+        <div class="row">
+          <button class="btn mini" id="fileModalCopy" type="button" style="display:none;">复制全文</button>
+          <button class="btn mini" id="fileModalClose" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="file-sheet-body" id="fileModalBody"></div>
+    </div>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

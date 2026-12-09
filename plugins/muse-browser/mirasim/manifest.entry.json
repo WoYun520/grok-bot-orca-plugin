@@ -1,0 +1,48 @@
+{
+  "id": "muse-browser",
+  "kind": "app",
+  "title": "Muse 联动台",
+  "summary": "0 Token 本地桥接直连浏览器版 Muse：右侧栏秒级同步 25 个对话、直读聊天记录、发消息实时回传，支持转事项",
+  "icon": "M",
+  "color": "violet",
+  "ui": {
+    "root": "apps/muse-browser",
+    "entry": "index.html",
+    "minWidth": 380
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "files:read",
+    "files:write",
+    "items:write"
+  ],
+  "targets": {
+    "folders": ["app-data/muse-browser"]
+  },
+  "functions": {
+    "entry": "apps/muse-browser/functions.js",
+    "timeoutSec": 20
+  },
+  "commands": [
+    { "id": "open-muse", "title": "Muse：打开联动台" },
+    { "id": "expand-muse", "title": "Muse：展开宽屏" }
+  ],
+  "tools": [
+    {
+      "run": "listArchives",
+      "description": "获取最近同步到 Muse 联动台的对话清单缓存",
+      "args": {},
+      "returns": "{count, updatedAt, sessions: [{sessionId, title, updatedAt}]}"
+    },
+    {
+      "run": "readArchive",
+      "description": "读取 Muse 联动台最近一次同步的对话或回复正文",
+      "args": {
+        "sessionId": { "type": "string", "description": "可选：指定对话 sessionId" }
+      },
+      "returns": "{ok, sessionId, messages, lastReply}"
+    }
+  ],
+  "audience": { "to": "members" }
+}

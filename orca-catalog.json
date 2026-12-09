@@ -1,0 +1,282 @@
+{
+  "catalogVersion": 2,
+  "name": "WoYun520 Orca & Mirasim Plugins",
+  "owner": "WoYun520",
+  "plugins": [
+    {
+      "id": "woyun520.grok-bot-direct",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/WoYun520/orca-mira-plugins.git",
+        "ref": "main",
+        "path": "plugins/grok-bot"
+      },
+      "description": "Dual-engine (grok-bot-sdk direct + GBA fallback) Grok Bot sidebar, wide workbench, SSE live replies, clipboard image staging, Orca dispatch, and built-in 6-tool MCP server.",
+      "categories": [
+        "ai",
+        "chat",
+        "mcp"
+      ],
+      "releases": [
+        {
+          "version": "0.5.4",
+          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "contentHash": "c3a5aa56aa73b72701939807776a2fe1cfa5388b5536088aa847fdf2f8c2e74b",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Grok Bot",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Grok Bot"
+            },
+            {
+              "kind": "commands",
+              "name": "打开 Grok Bot 面板"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Shift+G",
+              "detail": "grok-bot.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "Grok Bot 工作台",
+              "detail": ".grokchat"
+            },
+            {
+              "kind": "newFiles",
+              "name": "Grok Bot 工作台",
+              "detail": ".grokchat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Grok Bot"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "grok-bot",
+              "detail": "node -e Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "grokchat"
+          ],
+          "editorFileTypes": [
+            "grokchat"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "woyun520.artifact-stage",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/WoYun520/orca-mira-plugins.git",
+        "ref": "main",
+        "path": "plugins/artifact-stage"
+      },
+      "description": "Live sidebar and two-pane gallery for project and AI-generated images, videos (Blob URL + H.264), HTML (Shadow DOM), and Markdown with batched lazy thumbnails and one-click send-back.",
+      "categories": [
+        "preview",
+        "media",
+        "productivity"
+      ],
+      "releases": [
+        {
+          "version": "0.3.0",
+          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "contentHash": "6daefce224d548345f411b11b51a1ccdfbf682152f22e9fd575045a08150354a",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "产物预览台",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "产物预览台"
+            },
+            {
+              "kind": "commands",
+              "name": "打开产物预览台"
+            },
+            {
+              "kind": "events",
+              "name": "workspace.changed"
+            },
+            {
+              "kind": "events",
+              "name": "agent.status.changed"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Alt+A",
+              "detail": "artifact-stage.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "产物预览大屏",
+              "detail": ".artstage"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "产物预览台"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch"
+          ],
+          "fileTypes": [
+            "artstage"
+          ],
+          "editorFileTypes": [
+            "artstage"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "woyun520.muse-browser",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/WoYun520/orca-mira-plugins.git",
+        "ref": "main",
+        "path": "plugins/muse-browser"
+      },
+      "description": "Dual-engine (daily Chrome OpenCLI + background headless CDP) Muse (muse.ai) workbench with real-time auto-sync, inline video playback, sandbox:// file sync, and 5-tool MCP server.",
+      "categories": [
+        "ai",
+        "chat",
+        "mcp"
+      ],
+      "releases": [
+        {
+          "version": "0.6.0",
+          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "contentHash": "7d855e68467c15db6d76e8d70d1ffda1c16c833b96e863c7e7d9288953973adb",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Muse",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Muse"
+            },
+            {
+              "kind": "commands",
+              "name": "打开 Muse 面板"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Shift+M",
+              "detail": "muse-browser.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "Muse 工作台",
+              "detail": ".musechat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Muse"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "muse-browser",
+              "detail": "node -e Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "musechat"
+          ],
+          "editorFileTypes": [
+            "musechat"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "woyun520.disk-cleaner",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/WoYun520/orca-mira-plugins.git",
+        "ref": "main",
+        "path": "plugins/disk-cleaner"
+      },
+      "description": "Safety-first local storage scanner and cleaner with 3 risk tiers, Trash-by-default protection, status bar free-space monitor, and built-in 4-tool MCP server.",
+      "categories": [
+        "utilities",
+        "system",
+        "mcp"
+      ],
+      "releases": [
+        {
+          "version": "0.2.0",
+          "commit": "39a5e1eacbedbeac0ac2ae74fea7252b45245965",
+          "contentHash": "4151f65721d1c959a1f1cd0c36ce8afe57bbcc0b4eb6088b22ef16b92bbd6b49",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "空间清理台",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "空间清理台"
+            },
+            {
+              "kind": "commands",
+              "name": "打开空间清理台"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Alt+D",
+              "detail": "disk-cleaner.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "空间清理大屏",
+              "detail": ".diskclean"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "空间清理"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "disk-cleaner",
+              "detail": "node -e Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "diskclean"
+          ],
+          "editorFileTypes": [
+            "diskclean"
+          ]
+        }
+      ]
+    }
+  ]
+}

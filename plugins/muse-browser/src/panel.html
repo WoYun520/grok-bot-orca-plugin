@@ -1,0 +1,1987 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Muse</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: var(--orca-background, #ffffff);
+      --fg: var(--orca-foreground, #0f172a);
+      --card: var(--orca-card, #ffffff);
+      --muted: var(--orca-muted, #f4f5f7);
+      --muted-fg: var(--orca-muted-foreground, #64748b);
+      --border: var(--orca-border, #e2e8f0);
+      --accent: var(--orca-accent, #f1f5f9);
+      --primary: var(--orca-primary, #111827);
+      --primary-fg: var(--orca-primary-foreground, #ffffff);
+      --muse-blue: #2563eb;
+      --muse-soft: #eff6ff;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .app {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* Left sidebar (shown in wide >= 680px workbench) */
+    .sessions-pane {
+      display: none;
+      width: 280px;
+      flex-shrink: 0;
+      height: 100%;
+      border-right: 1px solid var(--border);
+      background: var(--bg);
+      flex-direction: column;
+      min-width: 0;
+    }
+    .chat-pane {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+    @media (min-width: 680px) {
+      .sessions-pane { display: flex; }
+      #expandWideBtn { display: none !important; }
+      #compactPickerWrap { display: none !important; }
+    }
+
+    /* Topbars */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: #94a3b8;
+      flex-shrink: 0;
+    }
+    .dot.ok { background: #16a34a; }
+    .dot.err { background: #dc2626; }
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--muted);
+      color: var(--muted-fg);
+      white-space: nowrap;
+      flex-shrink: 0;
+      border: 1px solid transparent;
+    }
+    .badge-btn {
+      cursor: pointer;
+      transition: background 120ms, color 120ms, border-color 120ms;
+    }
+    .badge-btn:hover {
+      background: var(--accent);
+      color: var(--fg);
+      border-color: var(--border);
+    }
+    .engine-drawer {
+      display: none;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--muted);
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .engine-drawer.open { display: flex; }
+    .engine-seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      background: var(--bg);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .engine-opt {
+      border: none;
+      background: transparent;
+      color: var(--muted-fg);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .engine-opt.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+    .engine-note {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted-fg);
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-fg);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      transition: background 120ms, color 120ms;
+    }
+    .icon-btn:hover { background: var(--accent); color: var(--fg); }
+
+    /* Wide left session list */
+    .side-controls {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 12px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--muse-blue); }
+    .new-btn {
+      border: 1px solid var(--border);
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-radius: 8px;
+      padding: 0 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .new-btn:hover { opacity: 0.92; }
+
+    .session-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .sess-card {
+      width: 100%;
+      flex-shrink: 0;
+      text-align: left;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg);
+      border-radius: 9px;
+      padding: 8px 10px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: background 120ms, border-color 120ms;
+    }
+    .sess-card:hover { background: var(--accent); }
+    .sess-card.active {
+      background: var(--muse-soft);
+      border-color: #bfdbfe;
+    }
+    .sess-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .sess-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+    }
+    .sess-time {
+      font-size: 10.5px;
+      color: var(--muted-fg);
+      flex-shrink: 0;
+    }
+    .sess-snip {
+      font-size: 11.5px;
+      color: var(--muted-fg);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* Compact picker bar for narrow sidebar */
+    .compact-picker {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    .session-select {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+    }
+
+    /* Error / Info Banner */
+    .banner {
+      display: none;
+      margin: 10px 12px 0;
+      padding: 9px 11px;
+      border-radius: 9px;
+      font-size: 12px;
+      background: #fef2f2;
+      color: #991b1b;
+      border: 1px solid #fecaca;
+      flex-shrink: 0;
+    }
+    .banner.show { display: block; }
+
+    /* Message Feed */
+    .messages {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 12px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex-shrink: 0;
+      max-width: 100%;
+    }
+    .msg.user { align-items: flex-end; }
+    .msg.assistant { align-items: flex-start; }
+    .bubble {
+      padding: 9px 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      line-height: 1.58;
+      word-break: break-word;
+      max-width: 92%;
+    }
+    .msg.user .bubble {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-bottom-right-radius: 4px;
+    }
+    .msg.assistant .bubble {
+      background: var(--muted);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .bubble p { margin-bottom: 8px; }
+    .bubble p:last-child { margin-bottom: 0; }
+    .bubble h1, .bubble h2, .bubble h3 { font-size: 13.5px; font-weight: 700; margin: 8px 0 4px; }
+    .bubble ul { padding-left: 18px; margin-bottom: 8px; }
+    .bubble li { margin-bottom: 3px; }
+    .bubble pre {
+      background: rgba(15, 23, 42, 0.08);
+      border-radius: 7px;
+      padding: 8px 10px;
+      overflow-x: auto;
+      margin: 6px 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+    }
+    .bubble code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      background: rgba(15, 23, 42, 0.08);
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+    .bubble pre code { background: transparent; padding: 0; }
+    .bubble a { color: var(--muse-blue); text-decoration: underline; cursor: pointer; }
+    .sandbox-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      margin: 2px 2px;
+      border-radius: 7px;
+      border: 1px solid #bfdbfe;
+      background: #eff6ff;
+      color: #1d4ed8;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      vertical-align: middle;
+      text-decoration: none;
+      transition: background 120ms, border-color 120ms;
+    }
+    .sandbox-pill:hover { background: #dbeafe; border-color: #93c5fd; }
+    .file-modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.45);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .file-modal-backdrop.open { display: flex; }
+    .file-modal {
+      width: 100%;
+      max-width: 720px;
+      max-height: 88vh;
+      background: var(--bg);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 18px 50px rgba(15, 23, 42, 0.25);
+    }
+    .file-modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .file-modal-title {
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+    }
+    .file-modal-body {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 14px;
+    }
+    .file-modal-body img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 8px;
+      display: block;
+      margin: 0 auto;
+    }
+    .file-modal-body video {
+      max-width: 100%;
+      max-height: 68vh;
+      border-radius: 8px;
+      background: #000;
+      display: block;
+      margin: 0 auto;
+    }
+    .file-modal-body .md-doc {
+      font-size: 13px;
+      line-height: 1.65;
+    }
+    .file-modal-body .md-doc h1, .file-modal-body .md-doc h2, .file-modal-body .md-doc h3 {
+      font-weight: 700;
+      margin: 12px 0 6px;
+    }
+    .file-modal-body .md-doc p { margin-bottom: 8px; }
+    .file-modal-body .md-doc pre {
+      background: var(--muted);
+      padding: 10px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 12px;
+      margin: 8px 0;
+    }
+    .media-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .bubble.media-only {
+      padding: 6px;
+      background: transparent;
+      border: none;
+      width: 92%;
+    }
+    .media-card {
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      overflow: hidden;
+      background: var(--card);
+      width: 100%;
+    }
+    .media-stage {
+      position: relative;
+      width: 100%;
+      min-height: 150px;
+      background: #0f172a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .media-poster {
+      width: 100%;
+      max-height: 300px;
+      object-fit: cover;
+      display: block;
+    }
+    .media-video {
+      width: 100%;
+      max-height: 360px;
+      background: #000;
+      display: block;
+    }
+    .media-play-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: rgba(15, 23, 42, 0.28);
+      border: none;
+      color: #ffffff;
+      cursor: pointer;
+      transition: background 140ms;
+    }
+    .media-play-overlay:hover { background: rgba(15, 23, 42, 0.45); }
+    .play-circle {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.84);
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      padding-left: 3px;
+    }
+    .play-status {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.78);
+    }
+    .media-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-top: 1px solid var(--border);
+      background: var(--card);
+    }
+    .media-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .media-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .media-sub {
+      font-size: 10.5px;
+      color: var(--muted-fg);
+    }
+    .media-acts {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .msg-foot {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 0 2px;
+    }
+    .msg-time { font-size: 10.5px; color: var(--muted-fg); }
+    .mini-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted-fg);
+      border-radius: 6px;
+      padding: 2px 7px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mini-btn:hover { background: var(--accent); color: var(--fg); }
+
+    /* Inline dispatch panel */
+    .dispatch-panel {
+      margin-top: 4px;
+      width: 92%;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--card);
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dispatch-row { display: flex; flex-wrap: wrap; gap: 5px; }
+
+    /* Streaming indicator */
+    .thinking {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted-fg);
+    }
+    .pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--muse-blue);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.35; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
+
+    /* Composer */
+    .composer {
+      border-top: 1px solid var(--border);
+      padding: 9px 10px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .composer-box {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      background: var(--card);
+      padding: 6px 8px;
+    }
+    .composer-box:focus-within { border-color: var(--muse-blue); }
+    .composer-input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      font: inherit;
+      font-size: 13px;
+      line-height: 1.45;
+      resize: none;
+      max-height: 130px;
+      min-height: 22px;
+      outline: none;
+    }
+    .send-btn {
+      border: none;
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .composer-hint {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--muted-fg);
+      padding: 0 2px;
+    }
+
+    .empty {
+      margin: auto;
+      text-align: center;
+      max-width: 280px;
+      color: var(--muted-fg);
+      padding: 24px 12px;
+    }
+    .empty h3 { font-size: 14px; color: var(--fg); margin-bottom: 6px; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.9);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms;
+      z-index: 60;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Wide left pane -->
+    <aside class="sessions-pane">
+      <div class="topbar">
+        <div class="brand">
+          <span class="dot" id="wideDot"></span>
+          <span class="brand-title">Muse</span>
+          <span class="badge" id="wideCount">0</span>
+        </div>
+        <div class="actions">
+          <button class="icon-btn" id="wideChromeBtn" title="在 Chrome 打开当前对话">↗</button>
+          <button class="icon-btn" id="wideRefreshBtn" title="刷新对话">↻</button>
+        </div>
+      </div>
+      <div class="side-controls">
+        <input class="search-input" id="searchInput" type="search" placeholder="搜索对话..." />
+        <button class="new-btn" id="wideNewBtn">+ 新对话</button>
+      </div>
+      <div class="session-list" id="sessionList"></div>
+    </aside>
+
+    <!-- Main chat pane -->
+    <section class="chat-pane">
+      <header class="topbar">
+        <div class="brand">
+          <span class="dot" id="mainDot"></span>
+          <span class="brand-title" id="chatTitle">Muse</span>
+          <button class="badge badge-btn" id="modeBadge" title="点击切换引擎（自动 / 日常 Chrome / 后台静默）">双引擎 ▾</button>
+        </div>
+        <div class="actions">
+          <button class="icon-btn" id="reloginBtn" title="弹窗登录后台静默版">🔐</button>
+          <button class="icon-btn" id="chromeBtn" title="在浏览器打开原网页">↗</button>
+          <button class="icon-btn" id="expandWideBtn" title="在主区展开双栏大屏">⤢</button>
+          <button class="icon-btn" id="refreshBtn" title="刷新消息">↻</button>
+        </div>
+      </header>
+
+      <div class="engine-drawer" id="engineDrawer">
+        <div class="engine-seg" id="engineSeg">
+          <button class="engine-opt active" data-engine="auto">自动</button>
+          <button class="engine-opt" data-engine="chrome">日常 Chrome</button>
+          <button class="engine-opt" data-engine="headless">后台静默</button>
+        </div>
+        <div class="engine-note">
+          <span id="engineDesc">自动：静默已登优先静默，否则免登复用日常 Chrome</span>
+          <button class="mini-btn" id="drawerLoginBtn">🔐 登录静默版</button>
+        </div>
+      </div>
+
+      <div class="compact-picker" id="compactPickerWrap">
+        <select class="session-select" id="sessionSelect" aria-label="选择对话"></select>
+        <button class="new-btn" id="compactNewBtn" style="height:28px;">+ 新对话</button>
+      </div>
+
+      <div class="banner" id="errorBanner"></div>
+      <div class="messages" id="messages"></div>
+
+      <div class="composer">
+        <div class="composer-box">
+          <textarea
+            class="composer-input"
+            id="composerInput"
+            rows="1"
+            placeholder="发给 Muse…（Enter 发送，Shift+Enter 换行）"
+          ></textarea>
+          <button class="send-btn" id="sendBtn">发送</button>
+        </div>
+        <div class="composer-hint">
+          <span id="statusHint">后台静默模式 · 关掉日常 Chrome 也能用</span>
+          <span id="newChatBadge"></span>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="file-modal-backdrop" id="fileModalBackdrop">
+    <div class="file-modal">
+      <div class="file-modal-head">
+        <span class="file-modal-title" id="fileModalTitle">文件预览</span>
+        <div class="actions">
+          <button class="mini-btn" id="fileModalCopyBtn" style="display:none;">复制全文</button>
+          <button class="mini-btn" id="fileModalOpenBtn" style="display:none;">系统打开</button>
+          <button class="mini-btn" id="fileModalSaveBtn" style="display:none;">存本地</button>
+          <button class="icon-btn" id="fileModalCloseBtn" title="关闭">✕</button>
+        </div>
+      </div>
+      <div class="file-modal-body" id="fileModalBody"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (() => {
+      const state = {
+        connected: false,
+        needsLogin: false,
+        enginePref: 'auto',
+        activeEngine: 'none',
+        engineDrawerOpen: false,
+        loginInProgress: false,
+        bridgeError: null,
+        sessions: [],
+        selectedSessionId: null,
+        isNewChatDraft: false,
+        messages: [],
+        query: '',
+        sending: false,
+        streamingText: '',
+        dispatchMsgIdx: null,
+        dispatchTargets: null,
+        posters: new Map(), // mediaKey -> dataUrl
+        posterPending: new Set(),
+        loadedMedia: new Map(), // mediaKey -> { cacheKey, blobUrl, dataUrl, bytes, mimeType }
+        activeObjectUrls: [],
+        activeFilePreview: null, // { cacheKey, name, text }
+        syncInFlight: false,
+        mediaLoading: false,
+        remoteGenerating: false,
+        lastSyncAt: 0,
+        lastSessionsSig: '',
+        lastMessagesSig: '',
+        pendingMessages: null,
+      };
+
+      function sleep(ms) {
+        return new Promise((r) => setTimeout(r, ms));
+      }
+
+      function cleanJson(val) {
+        if (val === undefined) return undefined;
+        if (val === null || typeof val !== 'object') return val;
+        if (Array.isArray(val)) return val.map(cleanJson).filter((v) => v !== undefined);
+        const out = {};
+        for (const [k, v] of Object.entries(val)) {
+          if (v !== undefined) out[k] = cleanJson(v);
+        }
+        return out;
+      }
+
+      function isRateLimitErr(err) {
+        if (!err) return false;
+        if (err.code === 'rate_limited') return true;
+        return /rate.?limit|请求过多|too many requests/i.test(String(err.message || err));
+      }
+
+      async function req(name, input, opts) {
+        const cleaned = input !== undefined ? cleanJson(input) : {};
+        for (let attempt = 0; attempt <= 4; attempt++) {
+          try {
+            return opts ? await orca.plugin.request(name, cleaned, opts) : await orca.plugin.request(name, cleaned);
+          } catch (err) {
+            if (!isRateLimitErr(err) || attempt === 4) throw err;
+            const waitMs = Math.max(Number(err?.retryAfterMs || 0), Math.round(400 * Math.pow(1.6, attempt))) + Math.round(Math.random() * 120);
+            await sleep(waitMs);
+          }
+        }
+        return null;
+      }
+
+      function computeSessionsSig(list) {
+        return (Array.isArray(list) ? list : [])
+          .map((s) => s.sessionId + ':' + (s.updatedAt || 0) + ':' + (s.unreadCount || 0) + ':' + (s.title || '') + ':' + (s.snippet || ''))
+          .join('|');
+      }
+
+      function computeMessagesSig(list) {
+        return (Array.isArray(list) ? list : [])
+          .map((m) => m.id + ':' + (m.content || '').length + ':' + (m.isStreaming ? 1 : 0) + ':' + (m.media ? m.media.length : 0) + ':' + (m.content || '').slice(-24))
+          .join('|');
+      }
+
+      function hasPlayingVideo() {
+        return Array.from(el.messages.querySelectorAll('video')).some((v) => !v.paused && !v.ended && v.readyState >= 2);
+      }
+
+      function revokeObjectUrls() {
+        while (state.activeObjectUrls.length) {
+          try { URL.revokeObjectURL(state.activeObjectUrls.pop()); } catch {}
+        }
+      }
+
+      const el = {
+        wideDot: document.getElementById('wideDot'),
+        mainDot: document.getElementById('mainDot'),
+        wideCount: document.getElementById('wideCount'),
+        chatTitle: document.getElementById('chatTitle'),
+        modeBadge: document.getElementById('modeBadge'),
+        engineDrawer: document.getElementById('engineDrawer'),
+        engineSeg: document.getElementById('engineSeg'),
+        engineDesc: document.getElementById('engineDesc'),
+        searchInput: document.getElementById('searchInput'),
+        sessionList: document.getElementById('sessionList'),
+        sessionSelect: document.getElementById('sessionSelect'),
+        errorBanner: document.getElementById('errorBanner'),
+        messages: document.getElementById('messages'),
+        composerInput: document.getElementById('composerInput'),
+        sendBtn: document.getElementById('sendBtn'),
+        statusHint: document.getElementById('statusHint'),
+        newChatBadge: document.getElementById('newChatBadge'),
+        fileModalBackdrop: document.getElementById('fileModalBackdrop'),
+        fileModalTitle: document.getElementById('fileModalTitle'),
+        fileModalBody: document.getElementById('fileModalBody'),
+        fileModalCopyBtn: document.getElementById('fileModalCopyBtn'),
+        fileModalOpenBtn: document.getElementById('fileModalOpenBtn'),
+        fileModalSaveBtn: document.getElementById('fileModalSaveBtn'),
+        fileModalCloseBtn: document.getElementById('fileModalCloseBtn'),
+        toast: document.getElementById('toast'),
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        el.toast.textContent = msg;
+        el.toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2200);
+      }
+
+      function esc(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function formatAgo(msOrIso) {
+        const ts = typeof msOrIso === 'number' ? msOrIso : Date.parse(String(msOrIso || ''));
+        if (!Number.isFinite(ts) || ts <= 0) return '';
+        const diff = Math.max(0, Date.now() - ts);
+        const min = Math.floor(diff / 60000);
+        if (min < 1) return '刚刚';
+        if (min < 60) return min + 'm';
+        const hr = Math.floor(min / 60);
+        if (hr < 24) return hr + 'h';
+        return Math.floor(hr / 24) + 'd';
+      }
+
+      function formatSize(bytes) {
+        const n = Number(bytes || 0);
+        if (!n) return '';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+        return (n / (1024 * 1024)).toFixed(1) + ' MB';
+      }
+
+      function base64ToUint8(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      function bytesToDataUrl(bytes, mimeType) {
+        return new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result || ''));
+          fr.onerror = () => reject(new Error('encode failed'));
+          fr.readAsDataURL(new Blob([bytes], { type: mimeType || 'application/octet-stream' }));
+        });
+      }
+
+      function findMediaByKey(mediaKey) {
+        for (const m of state.messages) {
+          for (const item of m.media || []) {
+            if (item.mediaKey === mediaKey) return item;
+          }
+        }
+        return null;
+      }
+
+      function loadPosterIfNeeded(item) {
+        if (!item || state.posters.has(item.mediaKey) || state.posterPending.has(item.mediaKey)) return;
+        const cur = getCurrentSession();
+        if (!cur) return;
+        state.posterPending.add(item.mediaKey);
+        void req('muse.mediaPoster', {
+          sessionId: cur.sessionId,
+          isPrimary: cur.isPrimary,
+          msgId: item.msgId,
+          kind: item.kind,
+          posterBlobUrl: item.posterBlobUrl,
+          blobUrl: item.blobUrl,
+        })
+          .then((res) => {
+            if (res && res.dataUrl) {
+              state.posters.set(item.mediaKey, res.dataUrl);
+              const imgEl = el.messages.querySelector('[data-poster-key="' + CSS.escape(item.mediaKey) + '"]');
+              if (imgEl) {
+                imgEl.src = res.dataUrl;
+                imgEl.style.display = 'block';
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            state.posterPending.delete(item.mediaKey);
+          });
+      }
+
+      function mountVideoPlayer(stageEl, record, mediaKey) {
+        if (!stageEl || !record) return;
+        const vid = document.createElement('video');
+        vid.className = 'media-video';
+        vid.controls = true;
+        vid.autoplay = true;
+        vid.playsInline = true;
+        vid.preload = 'auto';
+
+        let triedData = false;
+        vid.onerror = async () => {
+          if (!triedData && record.bytes && record.bytes.length <= 1.85 * 1024 * 1024) {
+            triedData = true;
+            try {
+              const du = record.dataUrl || (await bytesToDataUrl(record.bytes, record.mimeType));
+              record.dataUrl = du;
+              vid.src = du;
+              return;
+            } catch {}
+          }
+          stageEl.innerHTML =
+            '<div style="padding:18px;text-align:center;color:#e2e8f0;font-size:12px;">' +
+            '<div style="margin-bottom:8px;">内置播放器暂不支持此视频流，已缓存到本地</div>' +
+            '<button class="send-btn" data-open-media="' + esc(mediaKey) + '">用 QuickTime 打开播放</button>' +
+            '</div>';
+        };
+
+        // Prefer blob: URL (supports large 2MB-40MB videos with seeking without Chromium's ~2MB data: URL cap!)
+        if (record.blobUrl) {
+          vid.src = record.blobUrl;
+        } else if (record.dataUrl) {
+          triedData = true;
+          vid.src = record.dataUrl;
+        }
+        stageEl.innerHTML = '';
+        stageEl.appendChild(vid);
+      }
+
+      async function prepareAndStreamMedia(mediaKey, playInline) {
+        const item = findMediaByKey(mediaKey);
+        const cur = getCurrentSession();
+        if (!item || !cur) return null;
+        const cached = state.loadedMedia.get(mediaKey);
+        if (cached && (!playInline || cached.blobUrl || cached.dataUrl)) return cached;
+
+        const statusEl = el.messages.querySelector('[data-media-status="' + CSS.escape(mediaKey) + '"]');
+        if (statusEl) statusEl.textContent = '正在拉取视频…';
+        state.mediaLoading = true;
+
+        try {
+          const prep = await req('muse.prepareMedia', {
+            sessionId: cur.sessionId,
+            isPrimary: cur.isPrimary,
+            msgId: item.msgId,
+            mediaKey: item.mediaKey,
+            kind: item.kind,
+            label: item.label,
+            mimeType: item.mimeType,
+            blobUrl: item.blobUrl,
+            path: item.path,
+          }, { timeoutMs: 45000 });
+
+          if (!prep || !prep.ok || !prep.cacheKey) {
+            if (statusEl) statusEl.textContent = '点击重试';
+            showToast(prep?.error || '无法读取该媒体');
+            return null;
+          }
+
+          let blobUrl = null;
+          let dataUrl = null;
+          let merged = null;
+          if (playInline) {
+            const parts = [];
+            for (let i = 0; i < prep.totalChunks; i++) {
+              const ch = await req('muse.readMediaChunk', {
+                cacheKey: prep.cacheKey,
+                chunkIndex: i,
+                chunkBytes: prep.chunkBytes,
+              });
+              if (ch && ch.base64) parts.push(base64ToUint8(ch.base64));
+              if (statusEl) statusEl.textContent = '加载播放器 ' + Math.round(((i + 1) / prep.totalChunks) * 100) + '%…';
+              if (prep.totalChunks > 12 && i > 0 && i % 6 === 5) await sleep(25);
+            }
+            const totalLen = parts.reduce((sum, p) => sum + p.length, 0);
+            merged = new Uint8Array(totalLen);
+            let off = 0;
+            for (const p of parts) { merged.set(p, off); off += p.length; }
+            blobUrl = URL.createObjectURL(new Blob([merged], { type: prep.mimeType || 'video/mp4' }));
+            state.activeObjectUrls.push(blobUrl);
+          }
+
+          const record = { cacheKey: prep.cacheKey, blobUrl, dataUrl, bytes: merged, mimeType: prep.mimeType };
+          state.loadedMedia.set(mediaKey, record);
+          return record;
+        } catch (err) {
+          if (statusEl) statusEl.textContent = '点击重试';
+          showToast('拉取失败：' + (err?.message || '请稍后重试'));
+          return null;
+        } finally {
+          state.mediaLoading = false;
+        }
+      }
+
+      function renderMarkdown(raw) {
+        const text = String(raw || '').replace(/\r\n/g, '\n');
+        const blocks = [];
+        const tokenized = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, _lang, code) => {
+          const i = blocks.length;
+          blocks.push('<pre><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>');
+          return '\x00CB' + i + '\x00';
+        });
+        function inline(s) {
+          let out = esc(s);
+          out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+          out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          out = out.replace(/\[([^\]]+)\]\((sandbox:\/\/[^)\s]+)\)/g, (_, lbl, rawUrl) => {
+            const lower = rawUrl.toLowerCase();
+            const icon = /\.(png|jpe?g|webp|gif|svg)$/.test(lower)
+              ? '🖼️'
+              : /\.(mp4|mov|webm|m4v)$/.test(lower)
+                ? '🎬'
+                : /\.(md|markdown|txt)$/.test(lower)
+                  ? '📄'
+                  : '📎';
+            return '<button type="button" class="sandbox-pill" data-sandbox-path="' + rawUrl + '" data-sandbox-label="' + lbl + '">' + icon + ' ' + lbl + '</button>';
+          });
+          out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" data-ext="$2">$1</a>');
+          return out;
+        }
+        const lines = tokenized.split('\n');
+        let html = '';
+        let inUl = false;
+        for (const line of lines) {
+          const cb = line.match(/^\x00CB(\d+)\x00$/);
+          if (cb) {
+            if (inUl) { html += '</ul>'; inUl = false; }
+            html += blocks[Number(cb[1])];
+            continue;
+          }
+          const h = line.match(/^#{1,3}\s+(.*)$/);
+          if (h) { if (inUl) { html += '</ul>'; inUl = false; } html += '<h3>' + inline(h[1]) + '</h3>'; continue; }
+          const li = line.match(/^\s*[-*•]\s+(.*)$/);
+          if (li) {
+            if (!inUl) { html += '<ul>'; inUl = true; }
+            html += '<li>' + inline(li[1]) + '</li>';
+            continue;
+          }
+          if (inUl) { html += '</ul>'; inUl = false; }
+          if (!line.trim()) continue;
+          html += '<p>' + inline(line) + '</p>';
+        }
+        if (inUl) html += '</ul>';
+        return html || '<p></p>';
+      }
+
+      function getCurrentSession() {
+        return state.sessions.find((s) => s.sessionId === state.selectedSessionId) || null;
+      }
+
+      function renderStatus() {
+        const dotCls = state.connected ? 'dot ok' : 'dot err';
+        el.wideDot.className = dotCls;
+        el.mainDot.className = dotCls;
+        el.wideCount.textContent = String(state.sessions.length);
+
+        const cur = getCurrentSession();
+        el.chatTitle.textContent = state.isNewChatDraft ? '新对话' : (cur ? cur.title : 'Muse');
+        const engineLabel =
+          state.activeEngine === 'headless'
+            ? '静默已连 ▾'
+            : state.activeEngine === 'chrome'
+              ? 'Chrome 已连 ▾'
+              : state.needsLogin
+                ? '需登录 ▾'
+                : '未连接 ▾';
+        el.modeBadge.textContent = engineLabel;
+        el.engineDrawer.classList.toggle('open', state.engineDrawerOpen);
+        el.engineSeg.querySelectorAll('.engine-opt').forEach((btn) => {
+          btn.classList.toggle('active', btn.getAttribute('data-engine') === state.enginePref);
+        });
+        el.engineDesc.textContent =
+          state.enginePref === 'chrome'
+            ? '复用日常 Chrome 登录态，零重登（需保持 Chrome 开启）'
+            : state.enginePref === 'headless'
+              ? '独立后台无头进程，登一次后关掉日常 Chrome 也能用'
+              : '自动：静默已登优先静默，否则免登复用日常 Chrome';
+        el.newChatBadge.textContent = state.isNewChatDraft ? '将创建新线程' : '';
+        el.sendBtn.disabled = state.sending || !state.connected;
+
+        if (state.bridgeError && !state.needsLogin) {
+          el.errorBanner.textContent = state.bridgeError;
+          el.errorBanner.classList.add('show');
+        } else {
+          el.errorBanner.classList.remove('show');
+        }
+      }
+
+      function renderSessions() {
+        const q = state.query.trim().toLowerCase();
+        const filtered = state.sessions.filter((s) => {
+          if (!q) return true;
+          return s.title.toLowerCase().includes(q) || s.snippet.toLowerCase().includes(q);
+        });
+
+        el.sessionList.innerHTML = filtered.length
+          ? filtered
+              .map((s) => {
+                const active = !state.isNewChatDraft && s.sessionId === state.selectedSessionId ? ' active' : '';
+                return (
+                  '<button class="sess-card' + active + '" data-sess="' + esc(s.sessionId) + '">' +
+                  '<div class="sess-top"><span class="sess-title">' + esc(s.title) + '</span><span class="sess-time">' + esc(formatAgo(s.updatedAt)) + '</span></div>' +
+                  (s.snippet ? '<div class="sess-snip">' + esc(s.snippet) + '</div>' : '') +
+                  '</button>'
+                );
+              })
+              .join('')
+          : '<div class="empty"><p>没有匹配的对话</p></div>';
+
+        const opts = [];
+        if (state.isNewChatDraft) opts.push('<option value="__new__" selected>✦ 新对话（待发送）</option>');
+        for (const s of state.sessions) {
+          const sel = !state.isNewChatDraft && s.sessionId === state.selectedSessionId ? ' selected' : '';
+          opts.push('<option value="' + esc(s.sessionId) + '"' + sel + '>' + esc(s.title) + '</option>');
+        }
+        el.sessionSelect.innerHTML = opts.join('') || '<option value="">暂无对话</option>';
+      }
+
+      function renderMessages(scrollToBottom) {
+        renderStatus();
+        if (!state.connected && !state.messages.length) {
+          if (state.needsLogin) {
+            el.messages.innerHTML =
+              '<div class="empty">' +
+              '<h3>选择一种方式连接 Muse</h3>' +
+              '<p style="margin-bottom:14px;">后台静默版需独立登录一次（之后关掉 Chrome 也能用）；也可以直接免登复用日常 Chrome。</p>' +
+              '<div style="display:flex;flex-direction:column;gap:8px;align-items:center;">' +
+              '<button class="send-btn" id="loginCtaBtn" style="padding:8px 16px;font-size:12.5px;width:220px;">' +
+              (state.loginInProgress ? '等待你在弹窗里完成登录…' : '🔐 弹窗登录后台静默版') +
+              '</button>' +
+              '<button class="mini-btn" id="useChromeCtaBtn" style="padding:7px 14px;font-size:12px;width:220px;">🌐 切到日常 Chrome（免重登）</button>' +
+              '</div></div>';
+            return;
+          }
+          el.messages.innerHTML =
+            '<div class="empty"><h3>尚未连接到 Muse</h3><p>点顶部状态胶囊可切换「自动 / 日常 Chrome / 后台静默」，或点右上角 ↻ 重试。</p></div>';
+          return;
+        }
+        if (state.isNewChatDraft && !state.messages.length && !state.sending) {
+          el.messages.innerHTML =
+            '<div class="empty"><h3>新对话</h3><p>输入内容发送后，会在你 Chrome 的 Muse 里开启一个新线程并实时回传结果。</p></div>';
+          return;
+        }
+
+        const parts = state.messages.map((m, idx) => {
+          const isAsst = m.role === 'assistant';
+          const footBtns = isAsst
+            ? '<button class="mini-btn" data-copy-idx="' + idx + '">复制</button>' +
+              '<button class="mini-btn" data-dispatch-idx="' + idx + '">派发给 Orca ▾</button>'
+            : '';
+          let dispatchHtml = '';
+          if (isAsst && state.dispatchMsgIdx === idx) {
+            const t = state.dispatchTargets;
+            const termBtns = (t?.terminals || [])
+              .slice(0, 4)
+              .map((tm) => '<button class="mini-btn" data-send-term="' + esc(tm.id) + '" data-msg-idx="' + idx + '">→ 终端：' + esc(tm.title) + '</button>')
+              .join('');
+            const chatBtn =
+              t && (t.workspaceId || t.workspacePath)
+                ? '<button class="mini-btn" style="background:var(--primary);color:var(--primary-fg);border-color:var(--primary);" data-send-chat="' + idx + '">→ ' + esc(t.workspaceName || '当前项目') + ' 新对话</button>'
+                : '';
+            dispatchHtml =
+              '<div class="dispatch-panel">' +
+              '<input class="search-input" id="dispatchNoteInput" placeholder="补充一句给 Orca 的要求（可留空）..." />' +
+              '<div class="dispatch-row">' + (chatBtn || '') + termBtns + (!chatBtn && !termBtns ? '<span class="msg-time">未检测到活动工作区</span>' : '') + '</div>' +
+              '</div>';
+          }
+          const mediaItems = Array.isArray(m.media) ? m.media : [];
+          let mediaHtml = '';
+          if (mediaItems.length) {
+            mediaHtml =
+              '<div class="media-list">' +
+              mediaItems
+                .map((mi) => {
+                  const poster = state.posters.get(mi.mediaKey);
+                  const loaded = state.loadedMedia.get(mi.mediaKey);
+                  const sizeTxt = formatSize(mi.size);
+                  const sub = (mi.kind === 'video' ? '视频' : '图片') + (sizeTxt ? ' · ' + sizeTxt : '');
+                  if (mi.kind === 'video') {
+                    const playableSrc = loaded && (loaded.blobUrl || loaded.dataUrl);
+                    const stageInner =
+                      playableSrc
+                        ? '<video class="media-video" controls playsinline src="' + playableSrc + '"></video>'
+                        : '<img class="media-poster" data-poster-key="' + esc(mi.mediaKey) + '" src="' + (poster || '') + '" style="' + (poster ? '' : 'display:none;') + '" alt="" />' +
+                          '<button class="media-play-overlay" data-play-media="' + esc(mi.mediaKey) + '">' +
+                          '<span class="play-circle">▶</span>' +
+                          '<span class="play-status" data-media-status="' + esc(mi.mediaKey) + '">点击在面板播放</span>' +
+                          '</button>';
+                    return (
+                      '<div class="media-card">' +
+                      '<div class="media-stage" data-media-stage="' + esc(mi.mediaKey) + '">' + stageInner + '</div>' +
+                      '<div class="media-bar">' +
+                      '<div class="media-info"><div class="media-title">' + esc(mi.label) + '</div><div class="media-sub">' + esc(sub) + '</div></div>' +
+                      '<div class="media-acts">' +
+                      '<button class="mini-btn" data-open-media="' + esc(mi.mediaKey) + '">系统打开</button>' +
+                      '<button class="mini-btn" data-save-media="' + esc(mi.mediaKey) + '">存本地</button>' +
+                      '</div></div></div>'
+                    );
+                  }
+                  return (
+                    '<div class="media-card">' +
+                    '<div class="media-stage" style="min-height:100px;background:var(--muted);">' +
+                    '<img class="media-poster" data-poster-key="' + esc(mi.mediaKey) + '" src="' + (poster || '') + '" style="' + (poster ? '' : 'display:none;') + '" alt="" />' +
+                    '</div>' +
+                    '<div class="media-bar">' +
+                    '<div class="media-info"><div class="media-title">' + esc(mi.label) + '</div><div class="media-sub">' + esc(sub) + '</div></div>' +
+                    '<div class="media-acts"><button class="mini-btn" data-open-media="' + esc(mi.mediaKey) + '">看原图</button></div>' +
+                    '</div></div>'
+                  );
+                })
+                .join('') +
+              '</div>';
+          }
+
+          const hasText = Boolean(m.content && m.content.trim());
+          return (
+            '<div class="msg ' + (isAsst ? 'assistant' : 'user') + '">' +
+            '<div class="bubble' + (!hasText && mediaHtml ? ' media-only' : '') + '">' +
+            (hasText ? renderMarkdown(m.content) : '') +
+            mediaHtml +
+            '</div>' +
+            '<div class="msg-foot"><span class="msg-time">' + esc(formatAgo(m.createdAt)) + '</span>' + footBtns + '</div>' +
+            dispatchHtml +
+            '</div>'
+          );
+        });
+
+        if (state.sending) {
+          parts.push(
+            '<div class="msg assistant">' +
+            '<div class="bubble">' +
+            (state.streamingText
+              ? renderMarkdown(state.streamingText)
+              : '<span class="thinking"><span class="pulse"></span>Muse 正在思考与回复…</span>') +
+            '</div>' +
+            '</div>'
+          );
+        }
+
+        el.messages.innerHTML = parts.length
+          ? parts.join('')
+          : '<div class="empty"><h3>暂无消息记录</h3><p>直接发一句话试试，或在左上角切换其他线程。</p></div>';
+
+        // Lazy-load poster covers only for recent media cards that have live blob URLs
+        const allMedia = [];
+        for (const m of state.messages) {
+          for (const mi of m.media || []) {
+            if (mi.posterBlobUrl || mi.blobUrl) allMedia.push(mi);
+          }
+        }
+        allMedia.slice(-4).forEach(loadPosterIfNeeded);
+
+        if (scrollToBottom) {
+          el.messages.scrollTop = el.messages.scrollHeight;
+        }
+      }
+
+      function updateStatusHintText() {
+        el.statusHint.textContent = state.connected
+          ? (state.activeEngine === 'headless'
+              ? '后台静默引擎 · 共 ' + state.sessions.length + ' 个对话 · 自动实时同步'
+              : '日常 Chrome 引擎 · 共 ' + state.sessions.length + ' 个对话 · 自动实时同步')
+          : '点顶部胶囊可切换「日常 Chrome / 后台静默」· 开启 Chrome 后自动连上';
+      }
+
+      async function loadHistory(sessionId, forceLive, silent) {
+        const sess = state.sessions.find((s) => s.sessionId === sessionId);
+        if (!sess) return;
+        state.selectedSessionId = sessionId;
+        state.isNewChatDraft = false;
+        state.pendingMessages = null;
+        if (!silent) {
+          state.dispatchMsgIdx = null;
+          renderSessions();
+          el.messages.innerHTML = '<div class="empty"><p>正在同步对话记录…</p></div>';
+        }
+        try {
+          const res = await req('muse.history', {
+            sessionId: sess.sessionId,
+            isPrimary: sess.isPrimary,
+            forceLive: Boolean(forceLive),
+          });
+          if (!res || state.selectedSessionId !== sessionId) return;
+          const nextMsgs = Array.isArray(res.messages) ? res.messages : [];
+          const nextSig = computeMessagesSig(nextMsgs);
+          const wasNearBottom = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight < 120;
+          state.messages = nextMsgs;
+          state.lastMessagesSig = nextSig;
+          renderMessages(!silent || wasNearBottom);
+        } catch (err) {
+          if (!silent) {
+            state.messages = [];
+            state.lastMessagesSig = '';
+            renderMessages(false);
+            showToast('读取历史失败：' + (err?.message || '请稍后重试'));
+          }
+        }
+      }
+
+      async function bootstrap(forceLive, preferredSessionId, enginePrefOverride) {
+        el.statusHint.textContent = '正在连接 Muse 双引擎…';
+        try {
+          const payload = { forceLive: Boolean(forceLive) };
+          if (enginePrefOverride) payload.enginePref = enginePrefOverride;
+          const res = await req('muse.bootstrap', payload, { timeoutMs: 35000 });
+          if (!res) return;
+          state.connected = Boolean(res.connected);
+          state.needsLogin = Boolean(res.needsLogin);
+          state.enginePref = res.enginePref || 'auto';
+          state.activeEngine = res.activeEngine || 'none';
+          state.bridgeError = res.bridgeError || null;
+          state.sessions = Array.isArray(res.sessions) ? res.sessions : [];
+          state.selectedSessionId = res.selectedSessionId || null;
+          state.messages = Array.isArray(res.messages) ? res.messages : [];
+          state.lastSessionsSig = computeSessionsSig(state.sessions);
+          state.lastMessagesSig = computeMessagesSig(state.messages);
+          state.lastSyncAt = Date.now();
+          state.pendingMessages = null;
+          if (state.connected) state.loginInProgress = false;
+          updateStatusHintText();
+          renderSessions();
+          renderMessages(true);
+
+          if (preferredSessionId && preferredSessionId !== state.selectedSessionId && state.sessions.some((s) => s.sessionId === preferredSessionId)) {
+            await loadHistory(preferredSessionId, false, false);
+          }
+        } catch (err) {
+          state.connected = false;
+          state.bridgeError = err?.message || '连接 Muse 失败';
+          updateStatusHintText();
+          renderSessions();
+          renderMessages(false);
+        }
+      }
+
+      let syncTimer = null;
+      function scheduleNextSync(delayMs) {
+        clearTimeout(syncTimer);
+        if (document.hidden) return;
+        const ms =
+          typeof delayMs === 'number'
+            ? delayMs
+            : !state.connected
+              ? 6000
+              : state.remoteGenerating
+                ? 2200
+                : 3500;
+        syncTimer = setTimeout(() => {
+          void syncNow('poll');
+        }, ms);
+      }
+
+      async function syncNow(reason) {
+        if (document.hidden || state.sending || state.syncInFlight || state.mediaLoading || state.loginInProgress) {
+          scheduleNextSync();
+          return;
+        }
+        if (reason === 'focus' && Date.now() - state.lastSyncAt < 1500) {
+          scheduleNextSync();
+          return;
+        }
+        state.syncInFlight = true;
+        try {
+          const cur = getCurrentSession();
+          const res = await req('muse.sync', {
+            sessionId: state.isNewChatDraft ? null : (cur?.sessionId || null),
+            isPrimary: state.isNewChatDraft ? false : Boolean(cur?.isPrimary),
+          }, { timeoutMs: 18000 });
+          state.lastSyncAt = Date.now();
+          if (!res) return;
+
+          const wasConnected = state.connected;
+          const prevEngine = state.activeEngine;
+          state.connected = Boolean(res.connected);
+          state.needsLogin = Boolean(res.needsLogin);
+          state.enginePref = res.enginePref || state.enginePref;
+          state.activeEngine = res.activeEngine || 'none';
+          state.bridgeError = res.bridgeError || null;
+          state.remoteGenerating = Boolean(res.isGenerating);
+
+          if (!state.connected) {
+            if (wasConnected || prevEngine !== state.activeEngine) {
+              updateStatusHintText();
+              renderStatus();
+            }
+            return;
+          }
+
+          const nextSessions = Array.isArray(res.sessions) ? res.sessions : [];
+          const nextSessSig = computeSessionsSig(nextSessions);
+          const sessionsChanged = nextSessSig !== state.lastSessionsSig;
+
+          // Auto-select initial thread if we just auto-reconnected from offline
+          if (!wasConnected && nextSessions.length && !state.selectedSessionId && !state.isNewChatDraft) {
+            const first = nextSessions.find((s) => s.isPrimary) || nextSessions[0];
+            state.sessions = nextSessions;
+            state.lastSessionsSig = nextSessSig;
+            state.selectedSessionId = first.sessionId;
+            updateStatusHintText();
+            renderSessions();
+            await loadHistory(first.sessionId, false, false);
+            return;
+          }
+
+          if (sessionsChanged || !wasConnected || prevEngine !== state.activeEngine) {
+            state.sessions = nextSessions;
+            state.lastSessionsSig = nextSessSig;
+            updateStatusHintText();
+            renderSessions();
+            renderStatus();
+          }
+
+          if (!state.isNewChatDraft && cur && res.sessionId === cur.sessionId) {
+            // If Chrome tab is currently on a different thread and our selected thread got newer messages, refresh live quietly
+            if (res.transcriptStale && !hasPlayingVideo()) {
+              await loadHistory(cur.sessionId, true, true);
+              return;
+            }
+            const nextMsgs = Array.isArray(res.messages) ? res.messages : [];
+            const nextMsgSig = computeMessagesSig(nextMsgs);
+            if (nextMsgSig !== state.lastMessagesSig && nextMsgs.length > 0) {
+              if (hasPlayingVideo()) {
+                state.pendingMessages = nextMsgs;
+                showToast('Muse 有新回复（视频播完自动更新）');
+              } else {
+                const wasNearBottom = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight < 120;
+                state.messages = nextMsgs;
+                state.lastMessagesSig = nextMsgSig;
+                state.pendingMessages = null;
+                renderMessages(wasNearBottom);
+              }
+            }
+          }
+        } catch {
+          // Silent background sync never annoys the user with error toasts
+        } finally {
+          state.syncInFlight = false;
+          scheduleNextSync();
+        }
+      }
+
+      async function switchEngine(nextPref) {
+        state.enginePref = nextPref;
+        state.engineDrawerOpen = false;
+        state.messages = [];
+        state.lastMessagesSig = '';
+        renderStatus();
+        showToast(nextPref === 'chrome' ? '已切到日常 Chrome 模式' : nextPref === 'headless' ? '已切到后台静默模式' : '已切到自动双引擎');
+        await req('muse.setEngine', { enginePref: nextPref }).catch(() => {});
+        await bootstrap(true, state.selectedSessionId, nextPref);
+        scheduleNextSync();
+      }
+
+      async function triggerLogin() {
+        state.loginInProgress = true;
+        renderMessages(false);
+        showToast('正在打开 Muse 登录窗口…');
+        const res = await req('muse.startLogin', {}, { timeoutMs: 25000 }).catch((e) => ({ ok: false, error: e?.message }));
+        if (!res || !res.ok) {
+          state.loginInProgress = false;
+          showToast(res?.error || '打开登录窗口失败');
+          renderMessages(false);
+          return;
+        }
+        el.statusHint.textContent = '请在弹出的窗口完成登录，成功后自动切回静默模式…';
+      }
+
+      async function handleSend() {
+        const text = el.composerInput.value.trim();
+        if (!text || state.sending || !state.connected) return;
+        const cur = getCurrentSession();
+        const isNew = state.isNewChatDraft;
+
+        el.composerInput.value = '';
+        el.composerInput.style.height = 'auto';
+        state.sending = true;
+        state.streamingText = '';
+        state.messages = [...state.messages, { id: 'local-' + Date.now(), role: 'user', content: text, createdAt: new Date().toISOString(), isStreaming: false }];
+        renderMessages(true);
+
+        try {
+          const res = await req('muse.send', {
+            sessionId: isNew ? null : (cur?.sessionId || null),
+            isPrimary: isNew ? false : Boolean(cur?.isPrimary),
+            newChat: isNew,
+            text,
+          }, { timeoutMs: 200000 });
+          state.sending = false;
+          state.streamingText = '';
+          if (res && res.ok) {
+            state.isNewChatDraft = false;
+            if (res.sessionId) state.selectedSessionId = res.sessionId;
+            if (Array.isArray(res.messages) && res.messages.length) {
+              state.messages = res.messages;
+            } else if (res.reply) {
+              state.messages = [...state.messages, { id: 'asst-' + Date.now(), role: 'assistant', content: res.reply, createdAt: new Date().toISOString(), isStreaming: false }];
+            }
+            state.lastMessagesSig = computeMessagesSig(state.messages);
+            renderMessages(true);
+            // Refresh session list quietly so updated snippet/new thread appears
+            void req('muse.sessions', {}).then((sRes) => {
+              if (sRes && Array.isArray(sRes.sessions)) {
+                state.sessions = sRes.sessions;
+                state.lastSessionsSig = computeSessionsSig(state.sessions);
+                updateStatusHintText();
+                renderSessions();
+              }
+            }).catch(() => {});
+          } else {
+            showToast(res?.error || '发送失败');
+            renderMessages(true);
+          }
+        } catch (err) {
+          state.sending = false;
+          state.streamingText = '';
+          showToast(err?.message || '发送超时或失败');
+          renderMessages(true);
+        }
+      }
+
+      function startNewChat() {
+        state.isNewChatDraft = true;
+        state.messages = [];
+        state.dispatchMsgIdx = null;
+        renderSessions();
+        renderMessages(false);
+        el.composerInput.focus();
+      }
+
+      // Wire events
+      document.getElementById('refreshBtn').addEventListener('click', () => {
+        showToast('正在同步最新对话…');
+        void bootstrap(true, state.selectedSessionId);
+      });
+      document.getElementById('wideRefreshBtn').addEventListener('click', () => {
+        showToast('正在同步最新对话…');
+        void bootstrap(true, state.selectedSessionId);
+      });
+      document.getElementById('expandWideBtn').addEventListener('click', async () => {
+        const res = await req('muse.openWorkbench', { sessionId: state.selectedSessionId }).catch(() => null);
+        if (!res || !res.ok) showToast('打开大屏失败');
+      });
+      const openChrome = async () => {
+        const cur = getCurrentSession();
+        await req('muse.openInChrome', { sessionId: cur?.sessionId || null, isPrimary: Boolean(cur?.isPrimary) }).catch(() => {});
+      };
+      el.modeBadge.addEventListener('click', () => {
+        state.engineDrawerOpen = !state.engineDrawerOpen;
+        renderStatus();
+      });
+      el.engineSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-engine]');
+        if (!btn) return;
+        void switchEngine(btn.getAttribute('data-engine'));
+      });
+      document.getElementById('drawerLoginBtn').addEventListener('click', () => {
+        state.engineDrawerOpen = false;
+        void triggerLogin();
+      });
+      document.getElementById('reloginBtn').addEventListener('click', () => void triggerLogin());
+      document.getElementById('chromeBtn').addEventListener('click', openChrome);
+      document.getElementById('wideChromeBtn').addEventListener('click', openChrome);
+      document.getElementById('wideNewBtn').addEventListener('click', startNewChat);
+      document.getElementById('compactNewBtn').addEventListener('click', startNewChat);
+
+      el.searchInput.addEventListener('input', () => {
+        state.query = el.searchInput.value;
+        renderSessions();
+      });
+      el.sessionList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-sess]');
+        if (!btn) return;
+        void loadHistory(btn.getAttribute('data-sess'), false);
+      });
+      el.sessionSelect.addEventListener('change', () => {
+        const val = el.sessionSelect.value;
+        if (val === '__new__') startNewChat();
+        else if (val) void loadHistory(val, false);
+      });
+
+      el.sendBtn.addEventListener('click', () => void handleSend());
+      el.composerInput.addEventListener('input', () => {
+        el.composerInput.style.height = 'auto';
+        el.composerInput.style.height = Math.min(el.composerInput.scrollHeight, 130) + 'px';
+      });
+      el.composerInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          void handleSend();
+        }
+      });
+
+      async function openSandboxPreview(sandboxPath, label) {
+        state.activeFilePreview = null;
+        el.fileModalTitle.textContent = label || sandboxPath.split('/').pop() || '文件预览';
+        el.fileModalCopyBtn.style.display = 'none';
+        el.fileModalOpenBtn.style.display = 'none';
+        el.fileModalSaveBtn.style.display = 'none';
+        el.fileModalBody.innerHTML = '<div class="empty"><p>正在从 Muse 云端同步文件…</p></div>';
+        el.fileModalBackdrop.classList.add('open');
+
+        try {
+          const res = await req('muse.readSandboxFile', { sandboxPath, label }, { timeoutMs: 45000 });
+          if (!res || !res.ok || !res.cacheKey) {
+            el.fileModalBody.innerHTML = '<div class="empty"><h3>同步失败</h3><p>' + esc(res?.error || '无法读取该文件') + '</p></div>';
+            return;
+          }
+          el.fileModalTitle.textContent = res.name + (res.size ? ' · ' + formatSize(res.size) : '');
+          el.fileModalOpenBtn.style.display = 'inline-block';
+          el.fileModalSaveBtn.style.display = 'inline-block';
+
+          if (res.kind === 'markdown' || res.kind === 'text') {
+            let fullText = res.text || '';
+            if (!fullText && res.chunked && res.totalChunks) {
+              const parts = [];
+              for (let i = 0; i < res.totalChunks; i++) {
+                const ch = await req('muse.readMediaChunk', {
+                  cacheKey: res.cacheKey,
+                  chunkIndex: i,
+                  chunkBytes: res.chunkBytes,
+                });
+                if (ch && ch.base64) parts.push(base64ToUint8(ch.base64));
+              }
+              const totalLen = parts.reduce((s, p) => s + p.length, 0);
+              const merged = new Uint8Array(totalLen);
+              let off = 0;
+              for (const p of parts) { merged.set(p, off); off += p.length; }
+              fullText = new TextDecoder('utf-8').decode(merged);
+            }
+            state.activeFilePreview = { cacheKey: res.cacheKey, name: res.name, text: fullText };
+            el.fileModalCopyBtn.style.display = 'inline-block';
+            el.fileModalBody.innerHTML =
+              res.kind === 'markdown'
+                ? '<div class="md-doc">' + renderMarkdown(fullText) + '</div>'
+                : '<pre style="white-space:pre-wrap;font-size:12px;">' + esc(fullText) + '</pre>';
+            return;
+          }
+
+          if ((res.kind === 'image' || res.kind === 'video') && res.totalChunks) {
+            const parts = [];
+            for (let i = 0; i < res.totalChunks; i++) {
+              const ch = await req('muse.readMediaChunk', {
+                cacheKey: res.cacheKey,
+                chunkIndex: i,
+                chunkBytes: res.chunkBytes,
+              });
+              if (ch && ch.base64) parts.push(base64ToUint8(ch.base64));
+              el.fileModalBody.innerHTML = '<div class="empty"><p>正在加载预览 ' + Math.round(((i + 1) / res.totalChunks) * 100) + '%…</p></div>';
+            }
+            const totalLen = parts.reduce((s, p) => s + p.length, 0);
+            const merged = new Uint8Array(totalLen);
+            let off = 0;
+            for (const p of parts) { merged.set(p, off); off += p.length; }
+            state.activeFilePreview = { cacheKey: res.cacheKey, name: res.name, text: '' };
+            if (res.kind === 'image') {
+              const dataUrl = await bytesToDataUrl(merged, res.mimeType);
+              el.fileModalBody.innerHTML = '<img src="' + dataUrl + '" alt="' + esc(res.name) + '" />';
+            } else {
+              const blobUrl = URL.createObjectURL(new Blob([merged], { type: res.mimeType || 'video/mp4' }));
+              state.activeObjectUrls.push(blobUrl);
+              el.fileModalBody.innerHTML = '<video controls autoplay playsinline src="' + blobUrl + '"></video>';
+            }
+            return;
+          }
+
+          state.activeFilePreview = { cacheKey: res.cacheKey, name: res.name, text: '' };
+          el.fileModalBody.innerHTML = '<div class="empty"><h3>' + esc(res.name) + '</h3><p>已同步到本地缓存，点上方「系统打开」或「存本地」即可使用。</p></div>';
+        } catch (err) {
+          el.fileModalBody.innerHTML = '<div class="empty"><h3>同步失败</h3><p>' + esc(err?.message || '请稍后重试') + '</p></div>';
+        }
+      }
+
+      el.fileModalCloseBtn.addEventListener('click', () => el.fileModalBackdrop.classList.remove('open'));
+      el.fileModalBackdrop.addEventListener('click', (e) => {
+        if (e.target === el.fileModalBackdrop) el.fileModalBackdrop.classList.remove('open');
+      });
+      el.fileModalCopyBtn.addEventListener('click', async () => {
+        if (state.activeFilePreview?.text && navigator.clipboard) {
+          await navigator.clipboard.writeText(state.activeFilePreview.text).catch(() => {});
+          showToast('已复制全文');
+        }
+      });
+      el.fileModalOpenBtn.addEventListener('click', async () => {
+        if (!state.activeFilePreview?.cacheKey) return;
+        const r = await req('muse.openMediaSystem', { cacheKey: state.activeFilePreview.cacheKey, saveToDownloads: false }).catch(() => null);
+        showToast(r && r.ok ? '已用系统默认应用打开' : '打开失败');
+      });
+      el.fileModalSaveBtn.addEventListener('click', async () => {
+        if (!state.activeFilePreview?.cacheKey) return;
+        const r = await req('muse.openMediaSystem', {
+          cacheKey: state.activeFilePreview.cacheKey,
+          saveToDownloads: true,
+          label: state.activeFilePreview.name,
+        }).catch(() => null);
+        showToast(r && r.ok ? '已保存到 Downloads 并在 Finder 显示' : '保存失败');
+      });
+
+      el.messages.addEventListener('click', async (e) => {
+        const sbBtn = e.target.closest('[data-sandbox-path]');
+        if (sbBtn) {
+          void openSandboxPreview(sbBtn.getAttribute('data-sandbox-path'), sbBtn.getAttribute('data-sandbox-label'));
+          return;
+        }
+        if (e.target.closest('#loginCtaBtn')) {
+          void triggerLogin();
+          return;
+        }
+        if (e.target.closest('#useChromeCtaBtn')) {
+          void switchEngine('chrome');
+          return;
+        }
+        const playBtn = e.target.closest('[data-play-media]');
+        if (playBtn) {
+          const mediaKey = playBtn.getAttribute('data-play-media');
+          const rec = await prepareAndStreamMedia(mediaKey, true);
+          if (rec && (rec.blobUrl || rec.dataUrl)) {
+            const stage = el.messages.querySelector('[data-media-stage="' + CSS.escape(mediaKey) + '"]');
+            mountVideoPlayer(stage, rec, mediaKey);
+          }
+          return;
+        }
+        const openBtn = e.target.closest('[data-open-media]');
+        if (openBtn) {
+          const mediaKey = openBtn.getAttribute('data-open-media');
+          showToast('正在准备系统打开…');
+          const rec = await prepareAndStreamMedia(mediaKey, false);
+          if (rec && rec.cacheKey) {
+            const r = await req('muse.openMediaSystem', { cacheKey: rec.cacheKey, saveToDownloads: false }).catch(() => null);
+            showToast(r && r.ok ? '已用系统播放器打开' : '打开失败');
+          }
+          return;
+        }
+        const saveBtn = e.target.closest('[data-save-media]');
+        if (saveBtn) {
+          const mediaKey = saveBtn.getAttribute('data-save-media');
+          const item = findMediaByKey(mediaKey);
+          showToast('正在保存到 Downloads/视频…');
+          const rec = await prepareAndStreamMedia(mediaKey, false);
+          if (rec && rec.cacheKey) {
+            const r = await req('muse.openMediaSystem', {
+              cacheKey: rec.cacheKey,
+              saveToDownloads: true,
+              label: item?.label || mediaKey,
+            }).catch(() => null);
+            showToast(r && r.ok ? '已保存到 Downloads/视频 并在 Finder 显示' : '保存失败');
+          }
+          return;
+        }
+        const ext = e.target.closest('a[data-ext]');
+        if (ext) {
+          e.preventDefault();
+          const url = ext.getAttribute('data-ext');
+          if (url && /^https?:\/\//i.test(url) && orca.shell?.openExternal) void orca.shell.openExternal(url);
+          return;
+        }
+        const cp = e.target.closest('[data-copy-idx]');
+        if (cp) {
+          const m = state.messages[Number(cp.getAttribute('data-copy-idx'))];
+          if (m && navigator.clipboard) await navigator.clipboard.writeText(m.content).catch(() => {});
+          showToast('已复制回复内容');
+          return;
+        }
+        const dp = e.target.closest('[data-dispatch-idx]');
+        if (dp) {
+          const idx = Number(dp.getAttribute('data-dispatch-idx'));
+          if (state.dispatchMsgIdx === idx) {
+            state.dispatchMsgIdx = null;
+          } else {
+            state.dispatchMsgIdx = idx;
+            state.dispatchTargets = await req('muse.targets', {}).catch(() => null);
+          }
+          renderMessages(false);
+          return;
+        }
+        const sendChat = e.target.closest('[data-send-chat]');
+        if (sendChat) {
+          const idx = Number(sendChat.getAttribute('data-send-chat'));
+          const m = state.messages[idx];
+          const note = document.getElementById('dispatchNoteInput')?.value || '';
+          const t = state.dispatchTargets;
+          const r = await req('muse.dispatch', {
+            text: m?.content || '',
+            note,
+            mode: 'chat',
+            workspaceId: t?.workspaceId || undefined,
+            workspacePath: t?.workspacePath || undefined,
+          }).catch(() => null);
+          state.dispatchMsgIdx = null;
+          renderMessages(false);
+          showToast(r && r.ok ? '已派发到当前项目新对话' : '派发失败');
+          return;
+        }
+        const sendTerm = e.target.closest('[data-send-term]');
+        if (sendTerm) {
+          const idx = Number(sendTerm.getAttribute('data-msg-idx'));
+          const m = state.messages[idx];
+          const note = document.getElementById('dispatchNoteInput')?.value || '';
+          const r = await req('muse.dispatch', {
+            text: m?.content || '',
+            note,
+            mode: 'terminal',
+            terminalId: sendTerm.getAttribute('data-send-term'),
+          }).catch(() => null);
+          state.dispatchMsgIdx = null;
+          renderMessages(false);
+          showToast(r && r.ok ? '已发送到选中终端' : '发送失败');
+        }
+      });
+
+      // Apply deferred messages cleanly once an inline video finishes playing
+      el.messages.addEventListener('ended', () => {
+        if (state.pendingMessages && !hasPlayingVideo()) {
+          state.messages = state.pendingMessages;
+          state.lastMessagesSig = computeMessagesSig(state.messages);
+          state.pendingMessages = null;
+          renderMessages(true);
+        }
+      }, true);
+
+      orca.plugin.on('muse.stream', (ev) => {
+        if (!ev) return;
+        if (ev.isStreaming) {
+          state.sending = true;
+          if (ev.text) state.streamingText = ev.text;
+          renderMessages(true);
+        } else if (ev.done) {
+          state.sending = false;
+          state.streamingText = '';
+          renderStatus();
+        }
+      });
+
+      orca.plugin.on('muse.loginComplete', () => {
+        state.loginInProgress = false;
+        showToast('登录成功！已自动切入后台静默模式');
+        void bootstrap(true, null).then(() => scheduleNextSync());
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          clearTimeout(syncTimer);
+        } else {
+          void syncNow('focus');
+        }
+      });
+      window.addEventListener('focus', () => {
+        if (!document.hidden) void syncNow('focus');
+      });
+
+      async function init() {
+        let initialSessionId = null;
+        if (window.orca && orca.document && typeof orca.document.get === 'function') {
+          try {
+            const doc = await Promise.race([
+              orca.document.get(),
+              new Promise((r) => setTimeout(() => r(null), 250)),
+            ]);
+            const rawText = doc?.content?.kind === 'text' ? doc.content.text : typeof doc?.text === 'string' ? doc.text : '';
+            if (rawText) {
+              const parsed = JSON.parse(rawText);
+              if (parsed && typeof parsed.sessionId === 'string') initialSessionId = parsed.sessionId;
+            }
+          } catch {}
+        }
+        await bootstrap(false, initialSessionId);
+        scheduleNextSync();
+      }
+
+      void init();
+    })();
+  </script>
+</body>
+</html>

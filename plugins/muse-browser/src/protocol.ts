@@ -1,0 +1,224 @@
+export type MuseEnginePref = 'auto' | 'chrome' | 'headless'
+export type MuseActiveEngine = 'chrome' | 'headless' | 'login' | 'none'
+
+export interface MuseSession {
+  sessionId: string
+  title: string
+  isPrimary: boolean
+  pinned: boolean
+  archived: boolean
+  status: string
+  snippet: string
+  unreadCount: number
+  createdAt: number
+  updatedAt: number
+  canSendMessages: boolean
+}
+
+export interface MuseMediaItem {
+  mediaKey: string
+  kind: 'video' | 'image' | 'file'
+  label: string
+  mimeType: string
+  size?: number
+  msgId: string
+  blobUrl?: string
+  posterBlobUrl?: string
+  path?: string
+}
+
+export interface MuseMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: string | null
+  isStreaming: boolean
+  media?: MuseMediaItem[]
+  files?: { name: string; path?: string }[]
+  imagesCount?: number
+}
+
+export interface MuseBootstrapResult {
+  connected: boolean
+  needsLogin: boolean
+  enginePref: MuseEnginePref
+  activeEngine: MuseActiveEngine
+  bridgeError: string | null
+  sessions: MuseSession[]
+  selectedSessionId: string | null
+  messages: MuseMessage[]
+  activeRunningSessionId: string | null
+}
+
+export interface MuseHistoryResult {
+  sessionId: string
+  isPrimary: boolean
+  messages: MuseMessage[]
+  source: 'cache' | 'live'
+}
+
+export interface MuseSyncResult {
+  connected: boolean
+  needsLogin: boolean
+  enginePref: MuseEnginePref
+  activeEngine: MuseActiveEngine
+  bridgeError: string | null
+  sessions: MuseSession[]
+  sessionId: string | null
+  isPrimary: boolean
+  messages: MuseMessage[]
+  isGenerating: boolean
+  transcriptStale: boolean
+}
+
+export interface MuseSendResult {
+  ok: boolean
+  sessionId: string | null
+  reply: string | null
+  messages: MuseMessage[]
+  error?: string
+}
+
+export interface OrcaDispatchTargets {
+  workspaceId: string | null
+  workspaceName: string | null
+  workspacePath: string | null
+  terminals: { id: string; title: string; agent: string }[]
+}
+
+declare module 'orca' {
+  interface PluginRequests {
+    'muse.bootstrap': {
+      input?: { forceLive?: boolean; enginePref?: MuseEnginePref }
+      output: MuseBootstrapResult
+    }
+    'muse.setEngine': {
+      input: { enginePref: MuseEnginePref }
+      output: { ok: boolean; enginePref: MuseEnginePref }
+    }
+    'muse.sessions': {
+      input?: { forceLive?: boolean }
+      output: {
+        connected: boolean
+        needsLogin: boolean
+        enginePref: MuseEnginePref
+        activeEngine: MuseActiveEngine
+        bridgeError: string | null
+        sessions: MuseSession[]
+      }
+    }
+    'muse.history': {
+      input: { sessionId: string; isPrimary?: boolean; forceLive?: boolean }
+      output: MuseHistoryResult
+    }
+    'muse.sync': {
+      input?: { sessionId?: string | null; isPrimary?: boolean }
+      output: MuseSyncResult
+    }
+    'muse.send': {
+      input: { sessionId?: string | null; isPrimary?: boolean; newChat?: boolean; text: string }
+      output: MuseSendResult
+    }
+    'muse.startLogin': {
+      input?: Record<string, never>
+      output: { ok: boolean; error?: string }
+    }
+    'muse.stopEngine': {
+      input?: Record<string, never>
+      output: { ok: boolean }
+    }
+    'muse.mediaPoster': {
+      input: {
+        sessionId: string
+        isPrimary?: boolean
+        msgId: string
+        kind: 'video' | 'image'
+        posterBlobUrl?: string
+        blobUrl?: string
+      }
+      output: { dataUrl: string | null }
+    }
+    'muse.prepareMedia': {
+      input: {
+        sessionId: string
+        isPrimary?: boolean
+        msgId: string
+        mediaKey: string
+        kind: 'video' | 'image'
+        label: string
+        mimeType: string
+        blobUrl?: string
+        path?: string
+      }
+      output: {
+        ok: boolean
+        cacheKey: string | null
+        size: number
+        mimeType: string
+        totalChunks: number
+        chunkBytes: number
+        error?: string
+      }
+    }
+    'muse.readSandboxFile': {
+      input: { sandboxPath: string; label?: string }
+      output: {
+        ok: boolean
+        cacheKey: string | null
+        name: string
+        kind: 'markdown' | 'image' | 'video' | 'text' | 'binary'
+        mimeType: string
+        size: number
+        text?: string
+        chunked?: boolean
+        totalChunks?: number
+        chunkBytes?: number
+        error?: string
+      }
+    }
+    'muse.readMediaChunk': {
+      input: { cacheKey: string; chunkIndex: number; chunkBytes?: number }
+      output: { chunkIndex: number; totalChunks: number; base64: string; size: number }
+    }
+    'muse.openMediaSystem': {
+      input: { cacheKey: string; saveToDownloads?: boolean; label?: string }
+      output: { ok: boolean; savedPath?: string }
+    }
+    'muse.openWorkbench': {
+      input?: { sessionId?: string | null }
+      output: { ok: boolean }
+    }
+    'muse.openInChrome': {
+      input?: { sessionId?: string | null; isPrimary?: boolean }
+      output: { ok: boolean }
+    }
+    'muse.targets': {
+      input?: Record<string, never>
+      output: OrcaDispatchTargets
+    }
+    'muse.dispatch': {
+      input: {
+        text: string
+        note?: string
+        mode: 'terminal' | 'chat'
+        terminalId?: string
+        workspaceId?: string
+        workspacePath?: string
+      }
+      output: { ok: boolean }
+    }
+  }
+
+  interface PluginPanelEvents {
+    'muse.stream': {
+      sessionId: string | null
+      text: string
+      isStreaming: boolean
+      done?: boolean
+      error?: string
+    }
+    'muse.loginComplete': {
+      ok: boolean
+    }
+  }
+}

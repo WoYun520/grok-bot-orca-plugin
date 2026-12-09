@@ -1,0 +1,52 @@
+{
+  "id": "artifact-stage",
+  "kind": "app",
+  "title": "产物预览台",
+  "summary": "在 Mirasim 侧栏与双栏大屏实时预览空间内的图片、HTML 网页、Markdown 与代码产物，支持一键转事项或派发智能体继续修改",
+  "icon": "展",
+  "color": "green",
+  "ui": {
+    "root": "apps/artifact-stage",
+    "entry": "index.html",
+    "minWidth": 400
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "files:read",
+    "items:write",
+    "agents:run"
+  ],
+  "targets": {
+    "folders": ["."]
+  },
+  "functions": {
+    "entry": "apps/artifact-stage/functions.js",
+    "timeoutSec": 20
+  },
+  "commands": [
+    { "id": "open-stage", "title": "产物预览台：打开侧栏" },
+    { "id": "expand-stage", "title": "产物预览台：展开双栏大屏" }
+  ],
+  "tools": [
+    {
+      "run": "listArtifacts",
+      "description": "列出空间中可预览的图片、HTML 网页、Markdown 与代码产物清单",
+      "args": {
+        "folder": { "type": "string", "description": "相对目录，默认 '.'" },
+        "kind": { "type": "string", "description": "过滤类型：all | image | html | markdown | code" },
+        "limit": { "type": "number", "description": "最多返回条数（1-120，默认 50）" }
+      },
+      "returns": "{count, items: [{path, name, kind, size}]}"
+    },
+    {
+      "run": "readArtifact",
+      "description": "读取空间内某个文本/HTML/Markdown 产物的内容",
+      "args": {
+        "path": { "type": "string", "description": "产物相对路径", "required": true }
+      },
+      "returns": "{ok, path, size, isBinary, text}"
+    }
+  ],
+  "audience": { "to": "members" }
+}
