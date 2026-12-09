@@ -20,7 +20,7 @@
       "releases": [
         {
           "version": "0.5.4",
-          "commit": "61598e72a2398912eb3b2520c29f2bbb4080edb7",
+          "commit": "89faaad484b2d5acef1daf99fee1ab929191b241",
           "contentHash": "c3a5aa56aa73b72701939807776a2fe1cfa5388b5536088aa847fdf2f8c2e74b",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -93,8 +93,8 @@
       "releases": [
         {
           "version": "0.3.0",
-          "commit": "61598e72a2398912eb3b2520c29f2bbb4080edb7",
-          "contentHash": "69a3dfe8ef15124d2a928b446cc26b1c220202c500c1908726e2ae0bfdd08a38",
+          "commit": "89faaad484b2d5acef1daf99fee1ab929191b241",
+          "contentHash": "65b687757c8cac5724d2f809b497ee7877e6d23f8460ab363b658dd37b4e583c",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
           "name": "产物预览台",
@@ -163,8 +163,8 @@
       "releases": [
         {
           "version": "0.6.0",
-          "commit": "61598e72a2398912eb3b2520c29f2bbb4080edb7",
-          "contentHash": "70c3da2fd8a10c2afb8f867d3e60ff52be0d87f130a2e2dc178b048887877623",
+          "commit": "89faaad484b2d5acef1daf99fee1ab929191b241",
+          "contentHash": "f14f96cca7bdc3d83ef0ba14c5657a28bb239cc8aa6523892c675589683831d2",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
           "name": "Muse",
@@ -231,8 +231,8 @@
       "releases": [
         {
           "version": "0.2.0",
-          "commit": "61598e72a2398912eb3b2520c29f2bbb4080edb7",
-          "contentHash": "cc1b987be6f10b6f02764a9143e1c14931d35e9093fb09cf3eaada346b32b811",
+          "commit": "89faaad484b2d5acef1daf99fee1ab929191b241",
+          "contentHash": "5ba988033b359c37aefa5bc86e568f4329f77dd9df17c2fa3f4c49339a4a114c",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
           "name": "空间清理台",
