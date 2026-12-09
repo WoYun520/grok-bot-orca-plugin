@@ -9,6 +9,7 @@ WORKSPACE=""
 AGENT_NAME=""
 INTERNAL_NET="0"
 SKIP_MCP="0"
+NO_BRIDGE="0"
 RUN_LOGIN="0"
 IMPORT_EXISTING="0"
 
@@ -26,6 +27,7 @@ Options:
   --workspace <dir>   Target Mirasim workspace path (optional; defaults to Mirasim's space apps workspace)
   --internal-net      Use internal:api2.cursor.sh for grok-bot (Clash / Mihomo Fake-IP users)
   --skip-mcp          Skip registering global MCP servers
+  --no-bridge         Skip starting the 0-token local bridge daemon (muse-browser / disk-cleaner)
   --login             For grok-bot: launch browser OAuth login immediately after install
   --import-existing   With --login: reuse ~/.config/orca-grok-bot-sdk/credentials.json
   -h, --help          Show this help message
@@ -39,6 +41,7 @@ while [[ $# -gt 0 ]]; do
     --workspace) WORKSPACE="${2:?--workspace requires a value}"; shift 2 ;;
     --internal-net) INTERNAL_NET="1"; shift ;;
     --skip-mcp) SKIP_MCP="1"; shift ;;
+    --no-bridge) NO_BRIDGE="1"; shift ;;
     --login) RUN_LOGIN="1"; shift ;;
     --import-existing) IMPORT_EXISTING="1"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -188,12 +191,84 @@ if should_install "muse-browser"; then
 fi
 
 if should_install "disk-cleaner"; then
-  install_space_app "disk-cleaner" "空间清理台" "对接全局 disk-cleaner 安全 MCP 的本机存储体检台"
+  install_space_app "disk-cleaner" "空间清理台" "对接本地零 Token 桥接与安全 MCP 的本机存储体检台"
   register_mcp "disk-cleaner" "${REPO_DIR}/plugins/disk-cleaner/src/mcp-server.mjs"
+fi
+
+if [[ "$NO_BRIDGE" != "1" ]] && { should_install "muse-browser" || should_install "disk-cleaner"; }; then
+  BRIDGE_SCRIPT="${REPO_DIR}/mirasim/local-bridge.mjs"
+  if [[ -f "$BRIDGE_SCRIPT" ]]; then
+    BRIDGE_DIR="${HOME}/.config/orca-mira-plugins"
+    BRIDGE_LOG="${BRIDGE_DIR}/mirasim-bridge.log"
+    mkdir -p "$BRIDGE_DIR"
+    echo "==> 启动本地零 Token 桥接服务（Muse 联动台 / 空间清理台直连，免消耗大模型额度）"
+    if [[ "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
+      PLIST_LABEL="com.woyun520.orca-mira-bridge"
+      PLIST_PATH="${HOME}/Library/LaunchAgents/${PLIST_LABEL}.plist"
+      NODE_DIR="$(dirname "$NODE_BIN")"
+      mkdir -p "${HOME}/Library/LaunchAgents"
+      cat >"$PLIST_PATH" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${PLIST_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${NODE_BIN}</string>
+    <string>${BRIDGE_SCRIPT}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>${HOME}</string>
+    <key>PATH</key>
+    <string>${NODE_DIR}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>${BRIDGE_LOG}</string>
+  <key>StandardErrorPath</key>
+  <string>${BRIDGE_LOG}</string>
+</dict>
+</plist>
+PLIST
+      USER_UID="$(id -u)"
+      launchctl bootout "gui/${USER_UID}/${PLIST_LABEL}" >/dev/null 2>&1 || true
+      launchctl bootstrap "gui/${USER_UID}" "$PLIST_PATH" >/dev/null 2>&1 || launchctl load -w "$PLIST_PATH" >/dev/null 2>&1 || true
+      launchctl kickstart -k "gui/${USER_UID}/${PLIST_LABEL}" >/dev/null 2>&1 || true
+      sleep 0.6
+      BRIDGE_PID="$(cat "${BRIDGE_DIR}/mirasim-bridge.pid" 2>/dev/null || true)"
+      if [[ -n "$BRIDGE_PID" ]] && kill -0 "$BRIDGE_PID" 2>/dev/null; then
+        echo "    -> 本地桥接服务已托管运行 (launchd PID ${BRIDGE_PID})，日志: ${BRIDGE_LOG}"
+      else
+        echo "    -> ⚠️ 本地桥接服务启动异常，请查看日志: ${BRIDGE_LOG}" >&2
+      fi
+    else
+      "$NODE_BIN" -e '
+        const fs = require("node:fs");
+        const { spawn } = require("node:child_process");
+        const out = fs.openSync(process.argv[2], "a");
+        const child = spawn(process.execPath, [process.argv[1]], { detached: true, stdio: ["ignore", out, out] });
+        child.unref();
+      ' "$BRIDGE_SCRIPT" "$BRIDGE_LOG"
+      sleep 0.6
+      BRIDGE_PID="$(cat "${BRIDGE_DIR}/mirasim-bridge.pid" 2>/dev/null || true)"
+      if [[ -n "$BRIDGE_PID" ]] && kill -0 "$BRIDGE_PID" 2>/dev/null; then
+        echo "    -> 本地桥接服务已运行 (PID ${BRIDGE_PID})，日志: ${BRIDGE_LOG}"
+      else
+        echo "    -> ⚠️ 本地桥接服务启动异常，请查看日志: ${BRIDGE_LOG}" >&2
+      fi
+    fi
+  fi
 fi
 
 cat <<'EOF'
 
 ✅ 全部所选 Mirasim 空间应用与全局 MCP Server 已安装并通过校验！
-打开 Mirasim 右侧栏「应用」即可预览草稿，确认权限与效果无误后自行点「提交上架」即可使用。
+打开 Mirasim 右侧栏「应用」即可预览草稿（Muse 联动台与空间清理台已直连本地 0 Token 桥接，无需消耗平台大模型额度），确认无误后可自行点「提交上架」。
 EOF

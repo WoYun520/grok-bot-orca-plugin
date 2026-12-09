@@ -1,6 +1,8 @@
 (() => {
   const space = window.space;
   const STATE_PATH = 'app-data/disk-cleaner/state.json';
+  const REQ_PATH = 'app-data/disk-cleaner/request.json';
+
   const state = {
     me: null,
     tier: 'safe',
@@ -9,20 +11,19 @@
     items: [],
     lastClean: null,
     lastUpdatedAt: 0,
-    activeSessionKey: null,
+    pendingReqId: null,
     busy: false,
     busySince: 0,
-    busyBaselineTs: 0,
     visible: true,
     pollTimer: null,
   };
 
   const el = {
     freePill: document.getElementById('freePill'),
+    emptyTrashBtn: document.getElementById('emptyTrashBtn'),
     expandBtn: document.getElementById('expandBtn'),
     liveBar: document.getElementById('liveBar'),
     liveText: document.getElementById('liveText'),
-    openSessionBtn: document.getElementById('openSessionBtn'),
     cancelBusyBtn: document.getElementById('cancelBusyBtn'),
     availBig: document.getElementById('availBig'),
     totalSub: document.getElementById('totalSub'),
@@ -43,17 +44,19 @@
     return Boolean(state.me?.canWrite && Array.isArray(state.me?.permissions) && state.me.permissions.includes(perm));
   }
 
-  function setBusy(busy, label, sessionKey) {
+  function setBusy(busy, label, reqId) {
     state.busy = busy;
     if (busy) {
       state.busySince = Date.now();
-      state.busyBaselineTs = state.lastUpdatedAt;
+      state.pendingReqId = reqId || null;
+    } else {
+      state.pendingReqId = null;
     }
-    if (sessionKey !== undefined) state.activeSessionKey = sessionKey;
     el.liveBar.classList.toggle('hidden', !busy);
     if (label) el.liveText.textContent = label;
     el.scanBtn.disabled = busy;
     el.cleanSafeBtn.disabled = busy;
+    el.emptyTrashBtn.disabled = busy;
     schedulePoll();
   }
 
@@ -82,7 +85,11 @@
         .map((it) => (
           '<div class="item-card">' +
           '<div class="item-left"><div class="item-name">' + esc(it.name) + '</div><div class="item-path">' + esc(it.fullPath || it.relPath || '') + '</div></div>' +
+          '<div class="row">' +
           '<span class="item-size">' + esc(it.sizeHuman || '') + '</span>' +
+          '<button class="btn mini" data-reveal-id="' + esc(it.id) + '" type="button">Finder</button>' +
+          '<button class="btn mini" data-trash-id="' + esc(it.id) + '" type="button">移废纸篓</button>' +
+          '</div>' +
           '</div>'
         ))
         .join('');
@@ -90,101 +97,88 @@
     }
     el.itemsFeed.innerHTML =
       '<div class="empty">' +
-      (state.overview
-        ? '当前分组暂无大项 ✨'
-        : '点击「🔍 扫描本机空间」，体检结果会通过本地 MCP 秒级同步并展示在这里。') +
+      (state.overview ? '当前分组很干净 ✨' : '点击「🔍 重新扫描空间」，0 Token 秒级直连展示三档空间体检结果。') +
       '</div>';
   }
 
-  async function pullMirroredState(silent) {
+  async function pullState(silent) {
     try {
       const file = await space.files.read(STATE_PATH);
       const data = JSON.parse(String(file?.text || '{}'));
       const ts = Number(data?.updatedAt || 0);
-      if (!ts || ts === state.lastUpdatedAt) {
-        if (state.busy && Date.now() - state.busySince > 90000) setBusy(false);
-        return false;
+      const matchedReq = Boolean(state.pendingReqId && data?.lastReqId === state.pendingReqId);
+
+      if (!ts || (ts === state.lastUpdatedAt && !matchedReq)) {
+        if (state.busy && Date.now() - state.busySince > 90000) {
+          setBusy(false);
+          space.ui?.toast?.('等待超时：请确认本机 mirasim/local-bridge.mjs 正在运行');
+        }
+        return;
       }
+
       state.lastUpdatedAt = ts;
       if (data.overview) state.overview = data.overview;
       if (data.totals) state.totals = data.totals;
       if (Array.isArray(data.items)) state.items = data.items;
       if (data.lastClean) state.lastClean = data.lastClean;
 
-      const wasBusy = state.busy && ts > state.busyBaselineTs;
-      if (wasBusy) setBusy(false);
-      render();
-      if (wasBusy && !silent) space.ui?.toast?.('存储扫描结果已同步到右侧');
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async function checkActiveTaskFailure() {
-    if (!state.busy || !state.activeSessionKey) return;
-    if (Date.now() - state.busySince < 2500) return;
-    try {
-      const t = await space.agents.task(state.activeSessionKey);
-      const st = String(t?.status || '').toLowerCase();
-      if (st === 'failed' || st === 'error' || st === 'incomplete' || st === 'cancelled') {
+      if (matchedReq) {
         setBusy(false);
-        space.ui?.toast?.('左侧会话执行中断（可能是模型额度/429），点「看左侧会话」查看');
-      } else if ((st === 'done' || st === 'completed') && Date.now() - state.busySince > 5000) {
-        const updated = await pullMirroredState(false);
-        if (!updated && state.busy) {
-          setBusy(false);
-          space.ui?.toast?.('左侧会话已结束但未更新数据，请查看左侧会话');
-        }
+        if (data.lastError) space.ui?.toast?.('操作提示：' + data.lastError);
+        else if (!silent) space.ui?.toast?.('已完成并刷新最新空间状态');
       }
+      render();
     } catch {}
   }
 
   function schedulePoll() {
     clearTimeout(state.pollTimer);
     if (!state.visible) return;
-    const delay = state.busy ? 1400 : 4000;
+    const delay = state.busy ? 350 : 3500;
     state.pollTimer = setTimeout(async () => {
-      const updated = await pullMirroredState(false);
-      if (!updated && state.busy) await checkActiveTaskFailure();
+      await pullState(false);
       schedulePoll();
     }, delay);
   }
 
-  async function triggerMcpViaAgent(prompt, title, busyLabel) {
-    if (!hasPerm('agents:run')) {
-      space.ui?.toast?.('当前未授予 agents:run 权限');
+  async function dispatchBridge(payload, busyLabel) {
+    if (!hasPerm('files:write')) {
+      space.ui?.toast?.('当前未授予 files:write 权限');
       return;
     }
-    setBusy(true, busyLabel, null);
+    const reqId = 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    setBusy(true, busyLabel, reqId);
     try {
-      const res = await space.agents.run(prompt, { title });
-      setBusy(true, busyLabel, res?.session || null);
+      await space.files.write(REQ_PATH, JSON.stringify({ ...payload, reqId, at: Date.now() }));
     } catch (err) {
       setBusy(false);
-      space.ui?.toast?.('触发失败：' + (err?.message || ''));
+      space.ui?.toast?.('写入指令失败：' + (err?.message || ''));
     }
   }
 
   el.expandBtn.addEventListener('click', () => space.ui?.expand?.());
-  el.openSessionBtn.addEventListener('click', () => { if (state.activeSessionKey) space.ui?.openSession?.(state.activeSessionKey); });
-  el.cancelBusyBtn.addEventListener('click', () => { setBusy(false); });
+  el.cancelBusyBtn.addEventListener('click', () => setBusy(false));
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { state.tier = b.getAttribute('data-tier'); render(); }));
 
   el.scanBtn.addEventListener('click', () => {
-    void triggerMcpViaAgent(
-      '只需调用一次全局 MCP 工具 `disk_scan`（includeLargeFiles: true，纯只读不删除任何文件）。工具会自动把完整结果同步给右侧面板，完成后简短汇报总剩余空间与三档汇总即可。',
-      '本机存储空间扫描',
-      '正在扫描本机存储并同步到右侧…'
-    );
+    void dispatchBridge({ action: 'scan' }, '正在直连扫描本机存储…');
   });
-
   el.cleanSafeBtn.addEventListener('click', () => {
-    void triggerMcpViaAgent(
-      '请先调用全局 MCP 工具 `disk_scan` 找出所有 `tier: "safe"` 的纯缓存项，再调用 `disk_clean`（保持 `permanentSafeOnly: false`，全部移入废纸篓，绝不碰 review 和 large 项）。工具会自动把最新状态同步给右侧面板，完成后简短汇报清理结果即可。',
-      '安全清理本机纯缓存',
-      '正在将纯缓存移入废纸篓并刷新右侧…'
-    );
+    void dispatchBridge({ action: 'clean_safe', permanentSafeOnly: false }, '正在将「放心清」纯缓存安全移入废纸篓…');
+  });
+  el.emptyTrashBtn.addEventListener('click', () => {
+    void dispatchBridge({ action: 'empty_trash' }, '正在清空 macOS 废纸篓并刷新空间…');
+  });
+  el.itemsFeed.addEventListener('click', (e) => {
+    const rev = e.target.closest('[data-reveal-id]');
+    if (rev) {
+      void dispatchBridge({ action: 'reveal', id: rev.getAttribute('data-reveal-id') }, '正在 Finder 中定位…');
+      return;
+    }
+    const tr = e.target.closest('[data-trash-id]');
+    if (tr) {
+      void dispatchBridge({ action: 'clean_ids', ids: [tr.getAttribute('data-trash-id')], permanentSafeOnly: false }, '正在移入废纸篓…');
+    }
   });
 
   async function init() {
@@ -193,13 +187,13 @@
     space.ui?.onVisible?.((vis) => {
       state.visible = Boolean(vis);
       if (state.visible) {
-        void pullMirroredState(true);
+        void pullState(true);
         schedulePoll();
       } else {
         clearTimeout(state.pollTimer);
       }
     });
-    await pullMirroredState(true);
+    await pullState(true);
     render();
     schedulePoll();
   }

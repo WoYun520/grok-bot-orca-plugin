@@ -2,7 +2,7 @@
   "id": "muse-browser",
   "kind": "app",
   "title": "Muse 联动台",
-  "summary": "搭配全局 muse-browser MCP：右侧栏实时同步全部 Muse 对话清单、点击直读聊天记录、发消息并秒级自动回传，支持转事项",
+  "summary": "0 Token 本地桥接直连浏览器版 Muse：右侧栏秒级同步 25 个对话、直读聊天记录、发消息实时回传，支持转事项",
   "icon": "M",
   "color": "violet",
   "ui": {
@@ -14,8 +14,8 @@
   "opens": "panel",
   "permissions": [
     "files:read",
-    "items:write",
-    "agents:run"
+    "files:write",
+    "items:write"
   ],
   "targets": {
     "folders": ["app-data/muse-browser"]

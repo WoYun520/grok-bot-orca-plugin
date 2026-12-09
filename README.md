@@ -60,9 +60,9 @@ curl -fsSL https://raw.githubusercontent.com/WoYun520/orca-mira-plugins/main/mir
 curl -fsSL https://raw.githubusercontent.com/WoYun520/orca-mira-plugins/main/mirasim/install.sh | bash -s -- --only grok-bot --login --import-existing
 ```
 
-> **说明**：Mirasim 空间应用运行在无本机文件/无本地回环网络的沙箱中：
+> **说明**：Mirasim 空间应用运行在隔离沙箱中：
 > - **Grok Bot** 与 **产物预览台** 在 Mirasim 侧栏里直接运行完整交互 UI；
-> - **Muse** 与 **空间清理台** 通过安装脚本自动注册本机全局 MCP Server（`muse-browser` / `disk-cleaner`），再配合空间应用面板一键唤起智能体执行并归档结果，兼顾安全沙箱与完整本地能力。
+> - **Muse** 与 **空间清理台** 一方面自动注册本机全局 MCP Server（`muse-browser` / `disk-cleaner`，方便在任意对话里直接调用），另一方面由 `install.sh` 自动拉起轻量零 Token 本地桥接进程（`mirasim/local-bridge.mjs`），在右侧面板点按钮直连本机引擎，**0 Token、免消耗平台大模型额度、秒级同步回传**。
 
 ---
 
@@ -72,7 +72,8 @@ curl -fsSL https://raw.githubusercontent.com/WoYun520/orca-mira-plugins/main/mir
 orca-mira-plugins/
 ├── orca-catalog.json             # Orca Catalog v2 清单（支持子目录独立安装与更新）
 ├── mirasim/
-│   └── install.sh                # Mirasim 统一一键安装脚本（支持 --only）
+│   ├── install.sh                # Mirasim 统一一键安装脚本（支持 --only）
+│   └── local-bridge.mjs          # Muse / 空间清理台零 Token 本地直连桥接进程
 └── plugins/
     ├── grok-bot/                 # Grok Bot（Orca + Mirasim + MCP）
     ├── artifact-stage/           # 产物预览台（Orca + Mirasim）

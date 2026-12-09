@@ -2,7 +2,7 @@
   "id": "disk-cleaner",
   "kind": "app",
   "title": "空间清理台",
-  "summary": "搭配全局 disk-cleaner 安全 MCP：右侧栏实时同步本机磁盘健康进度条与三档可清理列表，一键安全将纯缓存移入废纸篓",
+  "summary": "0 Token 本地直连本机存储体检与安全清理：三档安全分级、Finder 定位、默认移入废纸篓防误删与一键清空废纸篓",
   "icon": "清",
   "color": "amber",
   "ui": {
@@ -14,7 +14,7 @@
   "opens": "panel",
   "permissions": [
     "files:read",
-    "agents:run"
+    "files:write"
   ],
   "targets": {
     "folders": ["app-data/disk-cleaner"]

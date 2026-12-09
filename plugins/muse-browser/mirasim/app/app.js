@@ -1,11 +1,14 @@
 (() => {
   const space = window.space;
   const STATE_PATH = 'app-data/muse-browser/state.json';
+  const REQ_PATH = 'app-data/muse-browser/request.json';
+
   const state = {
     me: null,
     tab: 'chats',
     query: '',
     connected: false,
+    bridgeReady: false,
     activeEngine: 'none',
     sessions: [],
     messagesBySession: {},
@@ -13,10 +16,9 @@
     lastFile: null,
     lastReply: '',
     lastUpdatedAt: 0,
-    activeSessionKey: null,
+    pendingReqId: null,
     busy: false,
     busySince: 0,
-    busyBaselineTs: 0,
     visible: true,
     pollTimer: null,
   };
@@ -28,7 +30,6 @@
     expandBtn: document.getElementById('expandBtn'),
     liveBar: document.getElementById('liveBar'),
     liveText: document.getElementById('liveText'),
-    openSessionBtn: document.getElementById('openSessionBtn'),
     cancelBusyBtn: document.getElementById('cancelBusyBtn'),
     chatCount: document.getElementById('chatCount'),
     chatsPane: document.getElementById('chatsPane'),
@@ -69,13 +70,14 @@
     el.detailPane.classList.toggle('hidden', next !== 'detail');
   }
 
-  function setBusy(busy, label, sessionKey) {
+  function setBusy(busy, label, reqId) {
     state.busy = busy;
     if (busy) {
       state.busySince = Date.now();
-      state.busyBaselineTs = state.lastUpdatedAt;
+      state.pendingReqId = reqId || null;
+    } else {
+      state.pendingReqId = null;
     }
-    if (sessionKey !== undefined) state.activeSessionKey = sessionKey;
     el.liveBar.classList.toggle('hidden', !busy);
     if (label) el.liveText.textContent = label;
     el.syncChatsBtn.disabled = busy;
@@ -86,11 +88,11 @@
 
   function renderHeader() {
     if (state.sessions.length > 0) {
-      el.statusBadge.textContent = (state.activeEngine === 'headless' ? '静默已连' : 'Chrome 已连') + ' · ' + state.sessions.length;
-      el.statusSub.textContent = state.lastUpdatedAt ? '已同步 · ' + fmtTime(state.lastUpdatedAt) : '自动镜像同步';
+      el.statusBadge.textContent = (state.activeEngine === 'headless' ? '静默直连' : 'Chrome 直连') + ' · ' + state.sessions.length;
+      el.statusSub.textContent = '0 Token · ' + (state.lastUpdatedAt ? fmtTime(state.lastUpdatedAt) : '就绪');
     } else {
-      el.statusBadge.textContent = 'MCP 已对接';
-      el.statusSub.textContent = '点右侧按钮实时同步';
+      el.statusBadge.textContent = state.bridgeReady ? '直连就绪' : '等待桥接';
+      el.statusSub.textContent = '0 Token 本地直连';
     }
   }
 
@@ -104,9 +106,7 @@
     if (!filtered.length) {
       el.chatList.innerHTML =
         '<div class="empty">' +
-        (state.sessions.length
-          ? '没有匹配的对话。'
-          : '点右上角「同步 25 个对话」，结果会通过本地 MCP 秒级同步到右侧。') +
+        (state.sessions.length ? '没有匹配的对话。' : '点右上角「同步对话」，秒级直连拉取你的 Muse 全部对话。') +
         '</div>';
       return;
     }
@@ -168,21 +168,26 @@
       el.detailBody.innerHTML = '<div class="md-pre">' + esc(state.lastReply) + '</div>';
       return;
     }
-    el.detailBody.innerHTML = '<div class="empty">点击「对话列表」中的任意 Muse 对话，或在下方直接向 Muse 提问，结果会自动回传到这里。</div>';
+    el.detailBody.innerHTML = '<div class="empty">点击「对话列表」中的任意 Muse 对话，或在下方直接向 Muse 提问（不消耗任何 Mirasim 额度）。</div>';
   }
 
-  async function pullMirroredState(silent) {
+  async function pullState(silent) {
     try {
       const file = await space.files.read(STATE_PATH);
       const data = JSON.parse(String(file?.text || '{}'));
       const ts = Number(data?.updatedAt || 0);
-      if (!ts || ts === state.lastUpdatedAt) {
+      const matchedReq = Boolean(state.pendingReqId && data?.lastReqId === state.pendingReqId);
+
+      if (!ts || (ts === state.lastUpdatedAt && !matchedReq)) {
         if (state.busy && Date.now() - state.busySince > 90000) {
           setBusy(false);
+          space.ui?.toast?.('等待超时：请确认本机 mirasim/local-bridge.mjs 正在运行');
         }
-        return false;
+        return;
       }
+
       state.lastUpdatedAt = ts;
+      state.bridgeReady = Boolean(data.bridgeReady);
       state.connected = Boolean(data.connected);
       if (data.activeEngine) state.activeEngine = data.activeEngine;
       if (Array.isArray(data.sessions)) state.sessions = data.sessions;
@@ -195,76 +200,51 @@
         state.selectedSession = state.sessions.find((s) => s.sessionId === data.activeSessionId) || null;
       }
 
-      const wasBusy = state.busy && ts > state.busyBaselineTs;
-      if (wasBusy) setBusy(false);
-      renderChats();
-      renderDetail();
-      if (wasBusy && !silent) space.ui?.toast?.('Muse 最新数据已同步到右侧');
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async function checkActiveTaskFailure() {
-    if (!state.busy || !state.activeSessionKey) return;
-    // Give the agent a 2.5s grace period to start, then detect failed/incomplete runs (e.g. 429 credit limit)
-    if (Date.now() - state.busySince < 2500) return;
-    try {
-      const t = await space.agents.task(state.activeSessionKey);
-      const st = String(t?.status || '').toLowerCase();
-      if (st === 'failed' || st === 'error' || st === 'incomplete' || st === 'cancelled') {
+      if (matchedReq) {
         setBusy(false);
-        space.ui?.toast?.('左侧会话执行中断（可能是模型额度/429），点「看左侧会话」查看');
-      } else if ((st === 'done' || st === 'completed') && Date.now() - state.busySince > 5000) {
-        // Task finished without touching state.json (e.g. agent errored or skipped MCP)
-        const updated = await pullMirroredState(false);
-        if (!updated && state.busy) {
-          setBusy(false);
-          space.ui?.toast?.('左侧会话已结束但未返回新数据，请点左侧会话查看');
+        if (data.lastError) {
+          space.ui?.toast?.('同步出错：' + data.lastError);
+        } else if (!silent) {
+          space.ui?.toast?.('已秒级同步最新内容');
         }
       }
+      renderChats();
+      renderDetail();
     } catch {}
   }
 
   function schedulePoll() {
     clearTimeout(state.pollTimer);
     if (!state.visible) return;
-    const delay = state.busy ? 1400 : 4000;
+    const delay = state.busy ? 350 : 3500;
     state.pollTimer = setTimeout(async () => {
-      const updated = await pullMirroredState(false);
-      if (!updated && state.busy) await checkActiveTaskFailure();
+      await pullState(false);
       schedulePoll();
     }, delay);
   }
 
-  async function triggerMcpViaAgent(prompt, title, busyLabel) {
-    if (!hasPerm('agents:run')) {
-      space.ui?.toast?.('当前未授予 agents:run 权限');
+  async function dispatchBridge(payload, busyLabel) {
+    if (!hasPerm('files:write')) {
+      space.ui?.toast?.('当前未授予 files:write 权限');
       return;
     }
-    setBusy(true, busyLabel, null);
+    const reqId = 'r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    setBusy(true, busyLabel, reqId);
     try {
-      const res = await space.agents.run(prompt, { title });
-      setBusy(true, busyLabel, res?.session || null);
+      await space.files.write(REQ_PATH, JSON.stringify({ ...payload, reqId, at: Date.now() }));
     } catch (err) {
       setBusy(false);
-      space.ui?.toast?.('启动失败：' + (err?.message || ''));
+      space.ui?.toast?.('写入指令失败：' + (err?.message || ''));
     }
   }
 
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.getAttribute('data-tab'))));
   el.expandBtn.addEventListener('click', () => space.ui?.expand?.());
-  el.openSessionBtn.addEventListener('click', () => { if (state.activeSessionKey) space.ui?.openSession?.(state.activeSessionKey); });
-  el.cancelBusyBtn.addEventListener('click', () => { setBusy(false); });
+  el.cancelBusyBtn.addEventListener('click', () => setBusy(false));
   el.searchInput.addEventListener('input', () => { state.query = el.searchInput.value; renderChats(); });
 
   el.syncChatsBtn.addEventListener('click', () => {
-    void triggerMcpViaAgent(
-      '只需调用一次全局 MCP 工具 `muse_list_chats`（limit: 30）。工具会自动把数据同步给右侧面板，所以你无需输出完整清单，调用完只回复一句「已同步 N 个对话」即可。',
-      '同步 Muse 对话清单',
-      '正在同步 Muse 全部对话到右侧…'
-    );
+    void dispatchBridge({ action: 'sync_chats', forceLive: true }, '正在直连同步 Muse 全部对话…');
   });
 
   el.chatList.addEventListener('click', (e) => {
@@ -277,10 +257,9 @@
     renderDetail();
     setTab('detail');
     if (!getActiveMessages().length && !state.busy) {
-      void triggerMcpViaAgent(
-        '只需调用一次全局 MCP 工具 `muse_read_chat`（sessionId: "' + sess.sessionId + '", isPrimary: ' + Boolean(sess.isPrimary) + ', limit: 20）。工具会自动同步给右侧面板，你只需回复一句「已同步」即可。',
-        '读取 Muse：' + sess.title.slice(0, 18),
-        '正在拉取「' + sess.title + '」聊天记录…'
+      void dispatchBridge(
+        { action: 'read_chat', sessionId: sess.sessionId, isPrimary: Boolean(sess.isPrimary), forceLive: false },
+        '正在直读「' + sess.title + '」聊天记录…'
       );
     }
   });
@@ -288,10 +267,9 @@
   el.reloadChatBtn.addEventListener('click', () => {
     const sess = state.selectedSession;
     if (!sess || state.busy) return;
-    void triggerMcpViaAgent(
-      '只需调用一次全局 MCP 工具 `muse_read_chat`（sessionId: "' + sess.sessionId + '", isPrimary: ' + Boolean(sess.isPrimary) + ', limit: 20）。工具会自动同步给右侧面板，你只需回复一句「已刷新」即可。',
-      '刷新 Muse：' + sess.title.slice(0, 18),
-      '正在刷新「' + sess.title + '」聊天记录…'
+    void dispatchBridge(
+      { action: 'read_chat', sessionId: sess.sessionId, isPrimary: Boolean(sess.isPrimary), forceLive: true },
+      '正在刷新「' + sess.title + '」最新记录…'
     );
   });
 
@@ -303,18 +281,11 @@
     const isSandbox = /^sandbox:\/\//i.test(q);
     setTab('detail');
     if (isSandbox) {
-      await triggerMcpViaAgent(
-        '只需调用一次全局 MCP 工具 `muse_read_file`（sandboxPath: "' + q + '"），工具会自动同步到右侧面板，完成后简短汇报保存路径即可。',
-        'Muse 拉取文件',
-        '正在从 Muse 拉取文件…'
-      );
+      await dispatchBridge({ action: 'read_file', sandboxPath: q }, '正在从 Muse 拉取云端文件…');
     } else {
-      await triggerMcpViaAgent(
-        '请调用全局 MCP 工具 `muse_ask` 发送以下消息' +
-          (sel ? '（sessionId: "' + sel.sessionId + '"）' : '（发给 Main chat）') +
-          '，工具会自动把完整回复同步到右侧面板，完成后简短回复一句即可：\n\n' + q,
-        'Muse 提问',
-        'Muse 正在回复，完成后自动回传右侧…'
+      await dispatchBridge(
+        { action: 'ask', sessionId: sel?.sessionId || null, isPrimary: !sel || Boolean(sel.isPrimary), text: q },
+        'Muse 正在思考与回复…'
       );
     }
   }
@@ -352,13 +323,13 @@
     space.ui?.onVisible?.((vis) => {
       state.visible = Boolean(vis);
       if (state.visible) {
-        void pullMirroredState(true);
+        void pullState(true);
         schedulePoll();
       } else {
         clearTimeout(state.pollTimer);
       }
     });
-    await pullMirroredState(true);
+    await pullState(true);
     renderChats();
     renderDetail();
     schedulePoll();
