@@ -20,7 +20,7 @@
       "releases": [
         {
           "version": "0.6.0",
-          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
+          "commit": "c672886330b046203b7affce689dce4763d9a9c7",
           "contentHash": "aa54d02bba002c140b9cb44f247aa13d90bf4dcd3ad6584e344f999e1c826cb6",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -94,7 +94,7 @@
       "releases": [
         {
           "version": "0.3.0",
-          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
+          "commit": "c672886330b046203b7affce689dce4763d9a9c7",
           "contentHash": "aec2dbe9b4f3353d6eb069b12535c61d9ee31ee50d459c8a7e7334b47224f42d",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -164,7 +164,7 @@
       "releases": [
         {
           "version": "0.7.0",
-          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
+          "commit": "c672886330b046203b7affce689dce4763d9a9c7",
           "contentHash": "51ab4d1626d560ff9ec4308896cda7bc7fa08c4843af67b9a1011eb19a8ca3f7",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -232,7 +232,7 @@
       "releases": [
         {
           "version": "0.2.0",
-          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
+          "commit": "c672886330b046203b7affce689dce4763d9a9c7",
           "contentHash": "c185997256601c7a8c4f683c8e1835c0e7571649526aa74b4cb2738d7dfd7ea4",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -293,7 +293,65 @@
         "messaging",
         "mcp"
       ],
-      "releases": []
+      "releases": [
+        {
+          "version": "0.1.0",
+          "commit": "c672886330b046203b7affce689dce4763d9a9c7",
+          "contentHash": "b6ce26a5ae6ece197a08d21d18a7336b51054f79d7f857a0cd5433e90125cf5d",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Weixin Bot (Unofficial)",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Weixin Bot (Unofficial)"
+            },
+            {
+              "kind": "commands",
+              "name": "打开微信 Bot 面板 (非官方)"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Alt+W",
+              "detail": "weixin-bot.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "微信 Bot 工作台 (非官方)",
+              "detail": ".wxchat"
+            },
+            {
+              "kind": "newFiles",
+              "name": "微信 Bot 工作台 (非官方)",
+              "detail": ".wxchat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "微信 Bot (非官方)"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "weixin-bot",
+              "detail": "node -e Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "secrets:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "wxchat"
+          ],
+          "editorFileTypes": [
+            "wxchat"
+          ]
+        }
+      ]
     }
   ]
 }
