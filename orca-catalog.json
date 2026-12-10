@@ -19,20 +19,20 @@
       ],
       "releases": [
         {
-          "version": "0.5.4",
-          "commit": "666685cfd46dcdb08bb437e8ef2bacce59124a68",
-          "contentHash": "c3a5aa56aa73b72701939807776a2fe1cfa5388b5536088aa847fdf2f8c2e74b",
+          "version": "0.6.0",
+          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
+          "contentHash": "aa54d02bba002c140b9cb44f247aa13d90bf4dcd3ad6584e344f999e1c826cb6",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
-          "name": "Grok Bot",
+          "name": "Grok Bot (Unofficial)",
           "contributes": [
             {
               "kind": "panels",
-              "name": "Grok Bot"
+              "name": "Grok Bot (Unofficial)"
             },
             {
               "kind": "commands",
-              "name": "打开 Grok Bot 面板"
+              "name": "打开 Grok Bot 面板 (非官方)"
             },
             {
               "kind": "keybindings",
@@ -41,17 +41,17 @@
             },
             {
               "kind": "customEditors",
-              "name": "Grok Bot 工作台",
+              "name": "Grok Bot 工作台 (非官方)",
               "detail": ".grokchat"
             },
             {
               "kind": "newFiles",
-              "name": "Grok Bot 工作台",
+              "name": "Grok Bot 工作台 (非官方)",
               "detail": ".grokchat"
             },
             {
               "kind": "statusBarItems",
-              "name": "Grok Bot"
+              "name": "Grok Bot (非官方)"
             },
             {
               "kind": "mcpServers",
@@ -61,6 +61,7 @@
           ],
           "capabilities": [
             "storage:own",
+            "secrets:own",
             "workspace:read",
             "agent:read",
             "terminal:send",
@@ -93,7 +94,7 @@
       "releases": [
         {
           "version": "0.3.0",
-          "commit": "666685cfd46dcdb08bb437e8ef2bacce59124a68",
+          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
           "contentHash": "aec2dbe9b4f3353d6eb069b12535c61d9ee31ee50d459c8a7e7334b47224f42d",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
@@ -162,20 +163,20 @@
       ],
       "releases": [
         {
-          "version": "0.6.0",
-          "commit": "666685cfd46dcdb08bb437e8ef2bacce59124a68",
-          "contentHash": "0c50f9e8aa0661a85e6190a6fcfc9c76d43f75e2a1131573a7438650e7c98990",
+          "version": "0.7.0",
+          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
+          "contentHash": "51ab4d1626d560ff9ec4308896cda7bc7fa08c4843af67b9a1011eb19a8ca3f7",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
-          "name": "Muse",
+          "name": "Muse (Unofficial)",
           "contributes": [
             {
               "kind": "panels",
-              "name": "Muse"
+              "name": "Muse (Unofficial)"
             },
             {
               "kind": "commands",
-              "name": "打开 Muse 面板"
+              "name": "打开 Muse 面板 (非官方)"
             },
             {
               "kind": "keybindings",
@@ -184,12 +185,12 @@
             },
             {
               "kind": "customEditors",
-              "name": "Muse 工作台",
+              "name": "Muse 工作台 (非官方)",
               "detail": ".musechat"
             },
             {
               "kind": "statusBarItems",
-              "name": "Muse"
+              "name": "Muse (非官方)"
             },
             {
               "kind": "mcpServers",
@@ -231,7 +232,7 @@
       "releases": [
         {
           "version": "0.2.0",
-          "commit": "666685cfd46dcdb08bb437e8ef2bacce59124a68",
+          "commit": "c8d316579897190fd5fcf1677ef1b8d6924fb3e0",
           "contentHash": "c185997256601c7a8c4f683c8e1835c0e7571649526aa74b4cb2738d7dfd7ea4",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.291",
