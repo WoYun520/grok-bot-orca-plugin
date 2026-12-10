@@ -142,7 +142,7 @@
 
   <script>
     (() => {
-      const api = window.orca;
+      const api = (window.orca && window.orca.plugin) || window.orca;
       const state = {
         connected: false,
         accountId: null,
@@ -317,9 +317,14 @@
       }
 
       async function bootstrap() {
-        const res = await api.request('wx.bootstrap', {});
-        Object.assign(state, res || {});
         renderFeed();
+        try {
+          const res = await api.request('wx.bootstrap', {});
+          Object.assign(state, res || {});
+          renderFeed();
+        } catch (err) {
+          showToast('初始化失败：' + (err?.message || ''));
+        }
       }
 
       async function startLogin() {
