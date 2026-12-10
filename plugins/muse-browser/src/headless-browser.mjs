@@ -1,9 +1,12 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 const MUSE_ORIGIN = 'https://muse.ai'
 const DEFAULT_DATA_DIR = join(homedir(), '.config', 'orca-muse-browser')
@@ -167,23 +170,44 @@ export function createHeadlessBrowser(options = {}) {
     return fetchJson(`http://127.0.0.1:${port}/json/version`, 2500)
   }
 
+  async function isOwnChromePid(pid) {
+    const num = Number(pid)
+    if (!Number.isInteger(num) || num <= 1) return false
+    if (process.platform === 'win32') return false
+    try {
+      const { stdout } = await execFileAsync('ps', ['-p', String(num), '-o', 'command='], { timeout: 2500 })
+      const cmd = String(stdout || '')
+      return cmd.includes(`--user-data-dir=${profileDir}`)
+    } catch {
+      return false
+    }
+  }
+
   async function stopRunningEngine() {
     const st = await readState()
     if (!st) return
     // Try graceful Browser.close over CDP first so cookies & IndexedDB flush cleanly
     const ver = await getBrowserVersion(st.port)
+    let stillAliveAfterClose = false
     if (ver?.webSocketDebuggerUrl) {
       await cdpCall(ver.webSocketDebuggerUrl, 'Browser.close', {}, 4000).catch(() => {})
+      stillAliveAfterClose = true
       for (let i = 0; i < 15; i++) {
         const alive = await getBrowserVersion(st.port)
-        if (!alive) break
+        if (!alive) {
+          stillAliveAfterClose = false
+          break
+        }
         await sleep(150)
       }
     }
-    if (st.pid) {
-      try { process.kill(st.pid, 'SIGTERM') } catch {}
+    // Only signal st.pid if the isolated Chrome process is confirmed still running with our --user-data-dir
+    if (st.pid && (stillAliveAfterClose || (await isOwnChromePid(st.pid)))) {
+      if (await isOwnChromePid(st.pid)) {
+        try { process.kill(st.pid, 'SIGTERM') } catch {}
+        await sleep(300)
+      }
     }
-    await sleep(300)
     await clearState()
   }
 
@@ -307,7 +331,7 @@ export function createHeadlessBrowser(options = {}) {
               p.webSocketDebuggerUrl,
               'Runtime.evaluate',
               {
-                expression: `Boolean(document.querySelector('[data-testid="hatch-dock-rail"], [data-testid="hatch-thread-row"], textarea[placeholder="Message"]'))`,
+                expression: `Boolean(document.querySelector('[data-testid="hatch-dock-rail"], [data-testid="hatch-thread-row"], textarea[placeholder="Message"], textarea[placeholder="消息"], form textarea:not([disabled])'))`,
                 returnByValue: true,
               },
               5000

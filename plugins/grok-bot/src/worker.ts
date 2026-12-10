@@ -28,8 +28,11 @@ import type {
 import {
   normalizeSdkBot,
   SdkSessionManager,
+  startLocalSdkProxy,
   transcriptToReceipts,
+  type LocalSdkProxyHandle,
   type SdkClientLike,
+  type SecretStoreLike,
 } from './sdk-adapter'
 
 const execFileAsync = promisify(execFile)
@@ -306,6 +309,26 @@ function delay(ms: number): Promise<void> {
 let activeWaits = new Set<string>()
 let activeWatchControllers = new Map<string, AbortController>()
 let activeTimers = new Set<ReturnType<typeof setTimeout>>()
+let activeLocalProxy: LocalSdkProxyHandle | null = null
+
+function createOrcaSecretStore(orca: OrcaWorkerApi): SecretStoreLike {
+  return {
+    async get(key: string): Promise<string | null> {
+      try {
+        const res = await orca.host.call('secrets.get', { key })
+        return typeof res?.value === 'string' ? res.value : null
+      } catch {
+        return null
+      }
+    },
+    async set(key: string, value: string): Promise<void> {
+      await orca.host.call('secrets.set', { key, value })
+    },
+    async delete(key: string): Promise<void> {
+      await orca.host.call('secrets.delete', { key }).catch(() => {})
+    },
+  }
+}
 let isShuttingDown = false
 
 export interface SdkManagerLike {
@@ -320,12 +343,31 @@ export function registerWorkerHandlers(
   launcher: AppLauncher = defaultAppLauncher,
   timing: WorkerTiming = DEFAULT_TIMING,
   orcaCli: OrcaCliRunner = defaultOrcaCliRunner,
-  sdkManager: SdkManagerLike = new SdkSessionManager()
+  sdkManagerArg?: SdkManagerLike
 ): void {
+  const isDefaultSdk = !sdkManagerArg
+  const sdkManager: SdkManagerLike =
+    sdkManagerArg || new SdkSessionManager({ secretStore: createOrcaSecretStore(orca) })
   isShuttingDown = false
   activeWaits = new Set<string>()
   for (const ctrl of activeWatchControllers.values()) ctrl.abort()
   activeWatchControllers = new Map<string, AbortController>()
+
+  if (isDefaultSdk) {
+    if (activeLocalProxy) {
+      void activeLocalProxy.close().catch(() => {})
+      activeLocalProxy = null
+    }
+    void startLocalSdkProxy(sdkManager)
+      .then((handle) => {
+        if (isShuttingDown) {
+          void handle.close().catch(() => {})
+          return
+        }
+        activeLocalProxy = handle
+      })
+      .catch(() => {})
+  }
 
   let lastConnected = false
   let lastEngine: 'sdk' | 'gba' | 'none' = 'none'
@@ -1635,4 +1677,9 @@ export function deactivate(): void {
   activeWatchControllers.clear()
   for (const t of activeTimers) clearTimeout(t)
   activeTimers.clear()
+  if (activeLocalProxy) {
+    const handle = activeLocalProxy
+    activeLocalProxy = null
+    void handle.close().catch(() => {})
+  }
 }

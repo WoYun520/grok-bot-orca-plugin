@@ -12,9 +12,10 @@ const execFileAsync = promisify(execFile)
 
 const SERVER_INFO = {
   name: 'grok-bot',
-  version: '0.5.4',
+  version: '0.6.0',
 }
 
+const SDK_PROXY_INFO_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'mcp-proxy.json')
 const SDK_CREDENTIALS_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'credentials.json')
 
 function resolveGrokBotCommand() {
@@ -56,7 +57,69 @@ export async function defaultCliRunner(args, timeoutMs = 60000) {
 let cachedSdkMtime = 0
 let cachedSdkClient = null
 
-export async function defaultSdkLoader(credsPath = SDK_CREDENTIALS_PATH) {
+function createProxySdkClient(port, token) {
+  const endpoint = `http://127.0.0.1:${port}/rpc`
+  async function invoke(method, args) {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ method, args }),
+      signal: AbortSignal.timeout(30000),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || `SDK_PROXY_HTTP_${res.status}`)
+    }
+    return data.result
+  }
+  return {
+    listBots: () => invoke('listBots', []),
+    listAgentStatuses: (agentIds) => invoke('listAgentStatuses', agentIds ? [agentIds] : []),
+    listTranscript: (options) => invoke('listTranscript', [options]),
+    sendMessage: (options) => invoke('sendMessage', [options]),
+    listFiles: (options) => invoke('listFiles', [options]),
+    listSkills: (options) => invoke('listSkills', [options]),
+  }
+}
+
+export async function defaultSdkLoader(credsPath = SDK_CREDENTIALS_PATH, proxyInfoPath = SDK_PROXY_INFO_PATH) {
+  // 1. Prefer authenticated loopback proxy exposed by the Orca worker (keeps OAuth tokens inside secrets:own)
+  if (proxyInfoPath && existsSync(proxyInfoPath)) {
+    try {
+      const info = JSON.parse(await readFile(proxyInfoPath, 'utf8'))
+      if (info && typeof info.port === 'number' && info.port > 0 && typeof info.token === 'string' && info.token.length >= 32) {
+        const proxyClient = createProxySdkClient(info.port, info.token)
+        // Quick liveness probe via listBots is deferred or verified cleanly; check TCP/HTTP alive if pid is alive
+        let pidAlive = true
+        if (typeof info.pid === 'number' && info.pid > 0) {
+          try { process.kill(info.pid, 0) } catch { pidAlive = false }
+        }
+        if (pidAlive) return proxyClient
+      }
+    } catch {
+      // fall through to env / optional creds file
+    }
+  }
+
+  // 2. Explicit environment token (e.g., standalone CI or Mirasim env)
+  if (typeof process.env.GROK_BOT_ACCESS_TOKEN === 'string' && process.env.GROK_BOT_ACCESS_TOKEN.trim()) {
+    const rawEnv = process.env.GROK_BOT_ACCESS_TOKEN.trim()
+    try {
+      const parsed = JSON.parse(rawEnv)
+      if (parsed?.accessToken) {
+        const opts = { accessToken: parsed.accessToken }
+        if (typeof parsed.selectedTeamId === 'number') opts.teamId = parsed.selectedTeamId
+        return new GrokBotClient(opts)
+      }
+    } catch {
+      return new GrokBotClient({ accessToken: rawEnv })
+    }
+  }
+
+  // 3. Optional user-opted standalone credentials file (only created if user passes --write-mcp-creds)
   if (!existsSync(credsPath)) return null
   try {
     const st = await stat(credsPath)

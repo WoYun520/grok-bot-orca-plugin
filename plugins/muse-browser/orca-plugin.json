@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
   "id": "muse-browser",
-  "name": "Muse",
-  "version": "0.6.0",
-  "description": "双引擎（自动 / 日常 Chrome 免登复用 / 后台静默无头 Chrome）直连 Muse (muse.ai)，不动本机 Muse.app，支持 Orca 右侧边栏与双栏大屏收发、内嵌高清视频播放、一键派发 Orca 及内置 MCP 服务器。",
+  "name": "Muse (Unofficial)",
+  "version": "0.7.0",
+  "description": "非官方社区插件（与 muse.ai 无官方关联）| Unofficial community plugin (not affiliated with muse.ai). 双引擎（自动 / 日常 Chrome 免登复用 / 后台静默无头 Chrome）直连 muse.ai，不动本机 Muse.app，支持 Orca 侧栏与双栏大屏、内嵌高清视频播放、一键派发与内置 MCP。",
   "author": {
     "name": "WoYun520",
     "url": "https://github.com/WoYun520"
@@ -21,7 +21,7 @@
     "panels": [
       {
         "id": "muse-browser-chat",
-        "title": "Muse",
+        "title": "Muse (Unofficial)",
         "icon": "star",
         "entry": "src/panel.html",
         "ui": "html",
@@ -31,7 +31,7 @@
     "customEditors": [
       {
         "id": "muse-browser-workbench",
-        "title": "Muse 工作台",
+        "title": "Muse 工作台 (非官方)",
         "extensions": [".musechat"],
         "entry": "src/panel.html",
         "priority": "default"
@@ -40,7 +40,7 @@
     "commands": [
       {
         "id": "muse-browser.openPanel",
-        "title": "打开 Muse 面板",
+        "title": "打开 Muse 面板 (非官方)",
         "when": "global"
       }
     ],
@@ -54,10 +54,10 @@
     "statusBarItems": [
       {
         "id": "muse-browser-status",
-        "text": "Muse",
+        "text": "Muse (非官方)",
         "icon": "star",
         "tone": "neutral",
-        "tooltip": "打开 Muse 面板 (Cmd+Shift+M)",
+        "tooltip": "打开 Muse 非官方社区面板 (Cmd+Shift+M)",
         "command": "muse-browser.openPanel"
       }
     ],

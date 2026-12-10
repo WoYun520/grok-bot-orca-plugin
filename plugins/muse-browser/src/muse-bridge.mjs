@@ -206,11 +206,29 @@ export function createMuseBridge(options = {}) {
     }
   }
 
+const FIND_COMPOSER_JS = `(() => {
+        const direct = document.querySelector('textarea[placeholder="Message"], textarea[placeholder="消息"]');
+        if (direct && !direct.disabled) return direct;
+        const candidates = [...document.querySelectorAll('textarea')].filter((el) => {
+          if (el.disabled || el.readOnly) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 80 || r.height < 18) return false;
+          const cs = getComputedStyle(el);
+          return cs.display !== 'none' && cs.visibility !== 'hidden';
+        });
+        if (!candidates.length) return null;
+        const inForm = candidates.filter((el) => el.closest('form'));
+        const pool = inForm.length ? inForm : candidates;
+        pool.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+        return pool[0] || null;
+      })()`
+
   function snapshotScript(targetSessionId, isPrimary) {
     return `(async () => {
       const targetId = ${JSON.stringify(targetSessionId || '')};
       const wantPrimary = ${JSON.stringify(Boolean(isPrimary))};
-      const isLoggedIn = Boolean(document.querySelector('[data-testid="hatch-dock-rail"], [data-testid="hatch-thread-row"], textarea[placeholder="Message"]'));
+      const composerTa = ${FIND_COMPOSER_JS};
+      const isLoggedIn = Boolean(composerTa || document.querySelector('[data-testid="hatch-dock-rail"], [data-testid="hatch-thread-row"]'));
       const openDb = () => new Promise((resolve, reject) => {
         const req = indexedDB.open("hatch-chat-cache");
         req.onsuccess = () => resolve(req.result);
@@ -808,7 +826,7 @@ export function createMuseBridge(options = {}) {
 
         let ready = false
         for (let i = 0; i < 8; i++) {
-          const chk = await evalWith(runner, `({ ready: Boolean(document.querySelector('textarea[placeholder="Message"]')), url: location.href })`)
+          const chk = await evalWith(runner, `({ ready: Boolean(${FIND_COMPOSER_JS}), url: location.href })`)
           if (chk.ok && chk.data?.ready) {
             ready = true
             break
@@ -829,7 +847,7 @@ export function createMuseBridge(options = {}) {
         const beforeLastDomId = beforeDomAssistant.length ? beforeDomAssistant[beforeDomAssistant.length - 1].id : ''
 
         const sendRes = await evalWith(runner, `(async () => {
-          const ta = document.querySelector('textarea[placeholder="Message"]');
+          const ta = ${FIND_COMPOSER_JS};
           if (!ta) return { ok: false, error: 'NO_TEXTAREA' };
           ta.focus();
           const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
@@ -841,9 +859,9 @@ export function createMuseBridge(options = {}) {
           const form = ta.closest('form') || ta.parentElement?.parentElement?.parentElement;
           const btns = form ? [...form.querySelectorAll('button')] : [];
           const sendBtn =
-            btns.find((b) => !b.disabled && /send/i.test(b.getAttribute('aria-label') || '')) ||
+            btns.find((b) => !b.disabled && /send|发送/i.test(b.getAttribute('aria-label') || b.textContent || '')) ||
             btns.find((b) => !b.disabled && b.getAttribute('type') === 'submit') ||
-            btns.reverse().find((b) => !b.disabled && !/attach|dictate|voice|mic/i.test(b.getAttribute('aria-label') || ''));
+            btns.reverse().find((b) => !b.disabled && !/attach|dictate|voice|mic|附件|语音|麦克风/i.test(b.getAttribute('aria-label') || ''));
           if (sendBtn) {
             sendBtn.click();
             return { ok: true, method: 'button', url: location.href };

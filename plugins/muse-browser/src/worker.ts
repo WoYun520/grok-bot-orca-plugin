@@ -16,6 +16,15 @@ const STATUS_BAR_ID = 'muse-browser-status'
 const CONFIG_DIR = join(homedir(), '.config', 'orca-muse-browser')
 const MEDIA_CACHE_DIR = join(tmpdir(), 'orca-muse-browser-media')
 const DEFAULT_CHUNK_BYTES = 36 * 1024 // 36 KiB raw -> 48 KiB base64 (safely under 64 KiB IPC cap)
+const SAFE_DIRECT_OPEN_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif',
+  '.mp4', '.m4v', '.mov', '.webm',
+  '.txt', '.md', '.markdown', '.pdf',
+])
+
+export function isSafeDirectOpenExtension(filePath: string): boolean {
+  return SAFE_DIRECT_OPEN_EXTS.has(extname(String(filePath || '')).toLowerCase())
+}
 
 export type OrcaCliRunner = (args: string[], timeoutMs?: number) => Promise<{ ok: boolean; data?: any; code?: string }>
 
@@ -313,10 +322,11 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
     if (ext === '.mp4' || ext === '.m4v') return { kind: 'video', mimeType: 'video/mp4', ext }
     if (ext === '.mov') return { kind: 'video', mimeType: 'video/quicktime', ext }
     if (ext === '.webm') return { kind: 'video', mimeType: 'video/webm', ext }
+    if (ext === '.pdf') return { kind: 'binary', mimeType: 'application/pdf', ext: '.pdf' }
     if (ext === '.txt' || ext === '.json' || ext === '.yaml' || ext === '.yml' || ext === '.csv' || ext === '.html' || ext === '.py' || ext === '.js' || ext === '.ts' || ext === '.css') {
       return { kind: 'text', mimeType: 'text/plain; charset=utf-8', ext }
     }
-    return { kind: 'binary', mimeType: 'application/octet-stream', ext: ext || '.bin' }
+    return { kind: 'binary', mimeType: 'application/octet-stream', ext: '.bin' }
   }
 
   orca.panels.handle('muse.prepareMedia', async ({ sessionId, isPrimary, msgId, mediaKey, kind, label, mimeType, blobUrl, path: sandboxPath }) => {
@@ -547,7 +557,12 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
         return { ok: true, savedPath }
       }
       if (process.platform === 'darwin') {
-        await execFileAsync('open', [entry.path], { timeout: 6000 })
+        // Only open safe media/document extensions directly; reveal any other/script/binary file in Finder
+        if (isSafeDirectOpenExtension(entry.path)) {
+          await execFileAsync('open', [entry.path], { timeout: 6000 })
+        } else {
+          await execFileAsync('open', ['-R', entry.path], { timeout: 6000 })
+        }
         return { ok: true }
       }
       return { ok: false }

@@ -1,4 +1,6 @@
-# Grok Bot for Orca & Mirasim
+# Grok Bot for Orca & Mirasim (Unofficial / 非官方社区插件)
+
+> **Disclaimer / 免责声明**：本插件为独立开发者维护的**非官方**社区插件，与 Grok、xAI、Cursor 或其关联方无任何官方隶属或背书关系。 / This is an **unofficial** community plugin not affiliated with or endorsed by Grok, xAI, or Cursor.
 
 > 把你云端所有的 **Grok Bot** 直接搬进 [Orca](https://www.onorca.dev) 和 [Mirasim](https://mirasim.ai) 里聊天与干活 —— 零中转、保留云端记忆与沙盒，支持侧边栏常驻、双栏大屏工作台、全端历史同步、双向联动与共享 MCP Server。
 >
@@ -43,15 +45,16 @@
 需要 **Orca `>= 1.4.291`** 与 **Node.js `>= 20`**。
 
 ```bash
-# 从 GitHub 安装（首次会展示权限清单，确认后加上提示的 --approve 参数完成授权）
-orca plugin install WoYun520/grok-bot-orca-plugin
+# 推荐：添加合集目录并安装（首次会展示权限清单，确认后按提示 --approve 授权）
+orca plugin catalog add WoYun520/orca-mira-plugins
+orca plugin install woyun520.grok-bot-direct
 ```
 
 或直接克隆到本地安装：
 
 ```bash
-git clone https://github.com/WoYun520/grok-bot-orca-plugin.git
-orca plugin install ./grok-bot-orca-plugin
+git clone https://github.com/WoYun520/orca-mira-plugins.git
+orca plugin install ./orca-mira-plugins/plugins/grok-bot
 ```
 
 ### 首次使用
@@ -91,7 +94,7 @@ curl -fsSL https://raw.githubusercontent.com/WoYun520/grok-bot-orca-plugin/main/
 ## 隐私与安全 / Privacy & Security
 
 - **零中转、零遥测**：插件直接与你的 Grok Bot 云端接口（或本机 Grok Bot Anywhere）通信，不经过任何第三方服务器，不收集任何数据。
-- **凭证仅保存在本机**：SDK 授权凭证写入 `~/.config/orca-grok-bot-sdk/credentials.json`（文件权限 `0600`），绝不写入项目目录或插件目录。
+- **凭证采用系统钥匙串加密存储（`secrets:own`）**：Orca 版将 OAuth 凭证直接加密保存在 Orca `secrets:own` 系统钥匙串中，不向磁盘写入明文令牌（旧版明文凭证会在首次启动时自动迁移并删除）；内置 MCP Server 通过带随机会话令牌的本机回环代理与 Worker 通信。
 - **最小化权限声明**：所有 Orca 能力声明均可在 [orca-plugin.json](./orca-plugin.json) 中公开审计。
 
 ---

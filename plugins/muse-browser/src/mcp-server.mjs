@@ -1,12 +1,34 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { basename, extname, join } from 'node:path'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, extname, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createMuseBridge } from './muse-bridge.mjs'
 
-const SERVER_INFO = { name: 'muse-browser', version: '0.6.0' }
+const SERVER_INFO = { name: 'muse-browser', version: '0.7.0' }
 const PROTOCOL_VERSION = '2024-11-05'
+const SAFE_MUSE_DOWNLOAD_DIR = join(homedir(), 'Downloads', 'Muse')
+
+export async function resolveSafeMuseDownloadPath(sandboxPath, requestedName, baseDir = SAFE_MUSE_DOWNLOAD_DIR) {
+  const rootDir = resolve(baseDir)
+  await mkdir(rootDir, { recursive: true })
+  const realRoot = await realpath(rootDir)
+
+  const fallbackName = basename(String(sandboxPath || '').replace(/^sandbox:\/\//i, '')) || 'muse-file'
+  const rawName = requestedName ? String(requestedName).trim() : fallbackName
+  if (!rawName || rawName === '.' || rawName === '..' || rawName.includes('/') || rawName.includes('\\') || rawName.includes('\0')) {
+    throw new Error('文件名无效：仅允许保存在 ~/Downloads/Muse 下的安全文件名，禁止包含路径分隔符或 ..')
+  }
+  const cleanName = rawName.replace(/^\.+/, '').replace(/[<>:"|?*\u0000-\u001f]/g, '_').trim()
+  if (!cleanName || cleanName === '.' || cleanName === '..') {
+    throw new Error('文件名无效：仅允许保存在 ~/Downloads/Muse 下的安全文件名')
+  }
+  const destPath = resolve(realRoot, cleanName)
+  if (!destPath.startsWith(realRoot + sep)) {
+    throw new Error('拒绝写入：目标路径超出 ~/Downloads/Muse 允许目录')
+  }
+  return { destPath, fileName: cleanName }
+}
 
 async function mirrorMirasimMuseState(patchFn) {
   try {
@@ -75,12 +97,12 @@ export const TOOLS = [
   },
   {
     name: 'muse_read_file',
-    description: '直接从 Muse 云端工作区同步/读取对话中提到的 sandbox://workspace/... 文件（支持 Markdown、PNG/JPG 图片、MP4 视频等）到本地目录或返回文本内容。',
+    description: '直接从 Muse 云端工作区同步/读取对话中提到的 sandbox://workspace/... 文件（支持 Markdown、PNG/JPG 图片、MP4 视频等），安全保存到 ~/Downloads/Muse 并返回文本预览。',
     inputSchema: {
       type: 'object',
       properties: {
         sandboxPath: { type: 'string', description: 'Muse 对话中的 sandbox://workspace/... 或 workspace/... 路径' },
-        savePath: { type: 'string', description: '可选：保存到本机的绝对路径；不填则默认存到 ~/Downloads/Muse/<文件名>' },
+        fileName: { type: 'string', description: '可选：保存的文件名（仅限纯文件名，固定存入 ~/Downloads/Muse 目录，禁止路径穿越）' },
       },
       required: ['sandboxPath'],
       additionalProperties: false,
@@ -179,8 +201,16 @@ export function createMcpHandler(bridge = createMuseBridge(), opts = {}) {
     if (name === 'muse_read_file') {
       const sandboxPath = String(args.sandboxPath || '').trim()
       if (!sandboxPath) return { content: [{ type: 'text', text: 'sandboxPath 不能为空' }], isError: true }
-      const fname = basename(sandboxPath.replace(/^sandbox:\/\//i, '')) || 'muse-file'
-      const destPath = args.savePath ? String(args.savePath) : join(homedir(), 'Downloads', 'Muse', fname)
+      if (args.savePath !== undefined) {
+        return { content: [{ type: 'text', text: '出于安全限制，不再允许指定任意 savePath；请改用纯文件名 fileName（固定保存到 ~/Downloads/Muse）' }], isError: true }
+      }
+      let safeTarget
+      try {
+        safeTarget = await resolveSafeMuseDownloadPath(sandboxPath, args.fileName, opts.downloadDir || SAFE_MUSE_DOWNLOAD_DIR)
+      } catch (err) {
+        return { content: [{ type: 'text', text: String(err?.message || err || '无效文件名') }], isError: true }
+      }
+      const { destPath, fileName: fname } = safeTarget
       const res = await bridge.readSandboxFile({ sandboxPath, destPath })
       if (!res.ok) {
         return { content: [{ type: 'text', text: res.error || '同步文件失败' }], isError: true }

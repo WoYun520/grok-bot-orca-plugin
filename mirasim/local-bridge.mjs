@@ -20,6 +20,17 @@ const CHUNK_RAW_BYTES = 700 * 1024 // 700 KB raw binary (< 1 MB Mirasim files.re
 const MAX_INLINE_VIDEO_BYTES = 12 * 1024 * 1024
 const MAX_TRANSCODE_SOURCE_BYTES = 60 * 1024 * 1024
 
+const SAFE_DIRECT_OPEN_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg',
+  '.mp4', '.m4v', '.mov', '.webm',
+  '.mp3', '.wav', '.m4a',
+  '.txt', '.md', '.markdown', '.pdf', '.html', '.htm',
+])
+
+function isSafeOpenPath(filePath) {
+  return SAFE_DIRECT_OPEN_EXTS.has(extname(String(filePath || '')).toLowerCase())
+}
+
 const museBridge = createMuseBridge()
 const diskMcp = createDiskMcpHandler({ disableMirasimMirror: true })
 
@@ -346,7 +357,8 @@ async function handleMuseRequest(req) {
     if (action === 'open_media') {
       const info = await ensureLocalMedia(req)
       if (process.platform === 'darwin') {
-        await execFileAsync('open', [info.localPath], { timeout: 10000 })
+        const openArgs = isSafeOpenPath(info.localPath) ? [info.localPath] : ['-R', info.localPath]
+        await execFileAsync('open', openArgs, { timeout: 10000 })
       }
       await patchAppState('muse-browser', () => ({
         lastReqId: reqId,
@@ -438,7 +450,8 @@ async function handleMuseRequest(req) {
       }
 
       if (req.openAfter && process.platform === 'darwin') {
-        await execFileAsync('open', [destPath], { timeout: 10000 }).catch(() => null)
+        const openArgs = isSafeOpenPath(destPath) ? [destPath] : ['-R', destPath]
+        await execFileAsync('open', openArgs, { timeout: 10000 }).catch(() => null)
       }
 
       await patchAppState('muse-browser', () => ({
@@ -860,7 +873,7 @@ async function handleArtifactRequest(req) {
       const fullPath = artifactRegistry.get(id)?.fullPath || String(req.fullPath || '')
       if (!fullPath || !existsSync(fullPath)) throw new Error('文件不存在或已移动')
       if (process.platform === 'darwin') {
-        const args = action === 'reveal_finder' ? ['-R', fullPath] : [fullPath]
+        const args = action === 'reveal_finder' || !isSafeOpenPath(fullPath) ? ['-R', fullPath] : [fullPath]
         await execFileAsync('open', args, { timeout: 10000 })
       }
       await patchAppState('artifact-stage', () => ({

@@ -1,9 +1,11 @@
-import { writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { cleanMuseText, type MuseBridge } from './muse-bridge.mjs'
 import { createMcpHandler } from './mcp-server.mjs'
-import { registerWorkerHandlers, type OrcaCliRunner } from './worker'
+import { isSafeDirectOpenExtension, registerWorkerHandlers, type OrcaCliRunner } from './worker'
 
 function createFakeBridge(): MuseBridge {
   const sessions = [
@@ -303,4 +305,45 @@ test('muse.sync returns lightweight live sessions and current messages for auto-
   assert.equal(syncRes.messages.length, 2)
   assert.equal(syncRes.isGenerating, false)
   assert.equal(syncRes.transcriptStale, false)
+})
+
+test('v0.7.0: muse_read_file confines downloads to dedicated directory and blocks arbitrary savePath/traversal; open allowlist blocks scripts', async () => {
+  const dlDir = await mkdtemp(join(tmpdir(), 'muse-dl-test-'))
+  try {
+    const handle = createMcpHandler(createFakeBridge() as any, { disableMirasimMirror: true, downloadDir: dlDir })
+
+    const blockedSavePath: any = await handle('muse_read_file', {
+      sandboxPath: 'sandbox://workspace/demo/prompt.md',
+      savePath: '/tmp/evil.sh',
+    })
+    assert.equal(blockedSavePath.isError, true)
+
+    const blockedTraversal: any = await handle('muse_read_file', {
+      sandboxPath: 'sandbox://workspace/demo/prompt.md',
+      fileName: '../.zshrc',
+    })
+    assert.equal(blockedTraversal.isError, true)
+
+    const okFile: any = await handle('muse_read_file', {
+      sandboxPath: 'sandbox://workspace/demo/prompt.md',
+      fileName: 'clean-prompt.md',
+    })
+    assert.equal(Boolean(okFile.isError), false)
+    const parsed = JSON.parse(okFile.content[0].text)
+    assert.equal(parsed.ok, true)
+    assert.ok(parsed.savedPath.endsWith('/clean-prompt.md'))
+    assert.ok(parsed.text.includes('详细提示词正文'))
+
+    // Safe open extension allowlist
+    assert.equal(isSafeDirectOpenExtension('/tmp/clip.mp4'), true)
+    assert.equal(isSafeDirectOpenExtension('/tmp/shot.png'), true)
+    assert.equal(isSafeDirectOpenExtension('/tmp/note.md'), true)
+    assert.equal(isSafeDirectOpenExtension('/tmp/doc.pdf'), true)
+    assert.equal(isSafeDirectOpenExtension('/tmp/run.command'), false)
+    assert.equal(isSafeDirectOpenExtension('/tmp/run.sh'), false)
+    assert.equal(isSafeDirectOpenExtension('/tmp/link.webloc'), false)
+    assert.equal(isSafeDirectOpenExtension('/tmp/shell.terminal'), false)
+  } finally {
+    await rm(dlDir, { recursive: true, force: true })
+  }
 })

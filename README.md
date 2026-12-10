@@ -4,15 +4,17 @@
 >
 > **One monorepo, dual-platform**: 4 practical AI workbench plugins for **Orca** (ships with an official `orca-catalog.json` v2 plugin catalog) and **Mirasim** (native Space Apps + shared global MCP Servers).
 
+> **Disclaimer / 免责声明**：本仓库内所有插件均为独立开发者维护的**非官方**社区插件，与 Grok、xAI、Cursor、muse.ai、Orca 或 Mirasim 官方无隶属或背书关系。 / All plugins in this repository are **unofficial** community plugins not affiliated with or endorsed by Grok, xAI, Cursor, muse.ai, Orca, or Mirasim.
+
 ---
 
 ## 插件一览 / Plugins Included
 
 | 插件 / Plugin | Orca ID | 核心功能 / Highlights | Orca 支持 | Mirasim 支持 |
 |---|---|---|---|---|
-| **Grok Bot** (`v0.5.4`) | `woyun520.grok-bot-direct` | SDK 直连 + GBA 双引擎、全端云历史、SSE 实时推送、剪贴板零 IPC 贴图、一键派发、6 工具 MCP | 侧栏 + `.grokchat` 大屏 + MCP | 原生空间应用 + 全局 MCP |
+| **Grok Bot (Unofficial)** (`v0.6.0`) | `woyun520.grok-bot-direct` | SDK 直连（`secrets:own` 钥匙串加密存储）+ GBA 双引擎、全端云历史、SSE 实时推送、剪贴板零 IPC 贴图、一键派发、6 工具 MCP | 侧栏 + `.grokchat` 大屏 + MCP | 原生空间应用 + 全局 MCP |
 | **产物预览台** (`v0.3.0`) | `woyun520.artifact-stage` | 自动扫描项目与 AI 对话产物、打包懒加载防限流、大图 `sips` 高清快览、视频 `Blob URL` + H.264 转码、HTML Shadow DOM 安全渲染、一键发回对话改 | 侧栏 + `.artstage` 大屏 | 空间应用全能预览台（0 Token 视频/图片/HTML/MD + 系统打开） |
-| **Muse 双引擎版** (`v0.6.0`) | `woyun520.muse-browser` | 自动 / 日常 Chrome（免重登）/ 后台静默无头 Chrome 双引擎、不动本机 `Muse.app`、3.5s 实时自动同步、内嵌视频播放、CVM `fs.read` 直拉 `sandbox://` 文件、5 工具 MCP | 侧栏 + `.musechat` 大屏 + MCP | 空间应用联动台 + 全局 MCP（5 工具） |
+| **Muse 双引擎版 (Unofficial)** (`v0.7.0`) | `woyun520.muse-browser` | 自动 / 日常 Chrome（免重登）/ 后台静默无头 Chrome 双引擎、中英文网页界面兼容、不动本机 `Muse.app`、3.5s 实时自动同步、内嵌视频播放、CVM `fs.read` 直拉 `sandbox://` 文件、5 工具 MCP | 侧栏 + `.musechat` 大屏 + MCP | 空间应用联动台 + 全局 MCP（5 工具） |
 | **空间清理台** (`v0.2.0`) | `woyun520.disk-cleaner` | 🟢 放心清（纯缓存）/ 🟡 建议确认（本地大模型、旧安装包、沉睡 `node_modules`）/ 🔴 大文件 Top 40 三档分级；默认移入废纸篓防误删 + 硬路径保护 + 4 工具 MCP | 侧栏 + `.diskclean` 大屏 + 状态栏 + MCP | 空间应用体检台 + 全局 MCP（4 安全工具） |
 
 ---

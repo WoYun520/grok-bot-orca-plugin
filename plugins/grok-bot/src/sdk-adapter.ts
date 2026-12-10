@@ -1,11 +1,21 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createLogin, GrokBotClient, pollLogin, type Bot, type BotEvent, type TranscriptEntry } from './vendor/grok-bot-sdk/sdk.mjs'
 import type { GrokBotItem, GrokReceipt, GrokReply } from './protocol'
 
-export const SDK_CREDENTIALS_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'credentials.json')
+export const SDK_SECRET_KEY = 'sdkCredentials'
+export const LEGACY_SDK_CREDENTIALS_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'credentials.json')
+export const SDK_PROXY_INFO_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'mcp-proxy.json')
+
+export interface SecretStoreLike {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string): Promise<void>
+  delete?(key: string): Promise<void>
+}
 
 export interface SdkCredentials {
   accessToken: string
@@ -185,50 +195,105 @@ export function normalizeSdkBot(
 }
 
 export class SdkSessionManager {
-  private credsPath: string
-  private cachedMtimeMs = 0
+  private secretStore: SecretStoreLike | null
+  private legacyCredsPath: string | null
   private cachedClient: SdkClientLike | null = null
+  private cachedCredsRaw: string | null = null
+  private migratedLegacy = false
 
-  constructor(credsPath: string = SDK_CREDENTIALS_PATH) {
-    this.credsPath = credsPath
+  constructor(options: { secretStore?: SecretStoreLike | null; legacyCredsPath?: string | null } = {}) {
+    this.secretStore = options.secretStore ?? null
+    this.legacyCredsPath = options.legacyCredsPath === undefined ? LEGACY_SDK_CREDENTIALS_PATH : options.legacyCredsPath
+  }
+
+  private async readStoredCredentials(): Promise<SdkCredentials | null> {
+    if (this.secretStore) {
+      const raw = await this.secretStore.get(SDK_SECRET_KEY).catch(() => null)
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as SdkCredentials
+          if (parsed && typeof parsed.accessToken === 'string' && parsed.accessToken.trim()) {
+            return parsed
+          }
+        } catch {
+          // ignore malformed secret
+        }
+      }
+      // One-time automatic migration from legacy plaintext file into Orca's encrypted secrets:own store
+      if (!this.migratedLegacy && this.legacyCredsPath && existsSync(this.legacyCredsPath)) {
+        this.migratedLegacy = true
+        try {
+          const legacy = JSON.parse(await readFile(this.legacyCredsPath, 'utf8')) as SdkCredentials
+          if (legacy && typeof legacy.accessToken === 'string' && legacy.accessToken.trim()) {
+            const migrated: SdkCredentials = {
+              accessToken: legacy.accessToken.trim(),
+              ...(typeof legacy.refreshToken === 'string' && legacy.refreshToken ? { refreshToken: legacy.refreshToken } : {}),
+              ...(typeof legacy.selectedTeamId === 'number' ? { selectedTeamId: legacy.selectedTeamId } : {}),
+            }
+            await this.secretStore.set(SDK_SECRET_KEY, JSON.stringify(migrated))
+            await unlink(this.legacyCredsPath).catch(() => {})
+            return migrated
+          }
+        } catch {
+          // ignore unreadable legacy file
+        }
+      }
+      return null
+    }
+
+    // Fallback when instantiated outside Orca worker (e.g., standalone tests)
+    if (this.cachedCredsRaw) {
+      try {
+        return JSON.parse(this.cachedCredsRaw) as SdkCredentials
+      } catch {
+        return null
+      }
+    }
+    return null
   }
 
   async getClient(): Promise<SdkClientLike | null> {
-    if (!existsSync(this.credsPath)) {
+    const creds = await this.readStoredCredentials()
+    if (!creds || !creds.accessToken?.trim()) {
       this.cachedClient = null
-      this.cachedMtimeMs = 0
+      this.cachedCredsRaw = null
       return null
     }
-    try {
-      const st = await stat(this.credsPath)
-      if (this.cachedClient && st.mtimeMs === this.cachedMtimeMs) {
-        return this.cachedClient
-      }
-      const raw = JSON.parse(await readFile(this.credsPath, 'utf8')) as SdkCredentials
-      if (!raw || typeof raw.accessToken !== 'string' || !raw.accessToken.trim()) {
-        this.cachedClient = null
-        return null
-      }
-      const opts: any = { accessToken: raw.accessToken.trim() }
-      if (typeof raw.selectedTeamId === 'number') opts.teamId = raw.selectedTeamId
-      this.cachedClient = new GrokBotClient(opts)
-      this.cachedMtimeMs = st.mtimeMs
+    const serialized = JSON.stringify(creds)
+    if (this.cachedClient && this.cachedCredsRaw === serialized) {
       return this.cachedClient
-    } catch {
-      this.cachedClient = null
-      return null
     }
+    const opts: any = { accessToken: creds.accessToken.trim() }
+    if (typeof creds.selectedTeamId === 'number') opts.teamId = creds.selectedTeamId
+    this.cachedClient = new GrokBotClient(opts)
+    this.cachedCredsRaw = serialized
+    return this.cachedClient
   }
 
   invalidate(): void {
     this.cachedClient = null
-    this.cachedMtimeMs = 0
+    this.cachedCredsRaw = null
   }
 
   async saveCredentials(creds: SdkCredentials): Promise<void> {
-    await mkdir(dirname(this.credsPath), { recursive: true, mode: 0o700 })
-    await writeFile(this.credsPath, JSON.stringify(creds, null, 2) + '\n', { mode: 0o600 })
-    await chmod(this.credsPath, 0o600).catch(() => {})
+    const serialized = JSON.stringify(creds)
+    if (this.secretStore) {
+      await this.secretStore.set(SDK_SECRET_KEY, serialized)
+      // Remove any legacy plaintext file if still present
+      if (this.legacyCredsPath && existsSync(this.legacyCredsPath)) {
+        await unlink(this.legacyCredsPath).catch(() => {})
+      }
+    } else {
+      this.cachedCredsRaw = serialized
+    }
+    this.invalidate()
+    if (!this.secretStore) this.cachedCredsRaw = serialized
+  }
+
+  async clearCredentials(): Promise<void> {
+    if (this.secretStore?.delete) {
+      await this.secretStore.delete(SDK_SECRET_KEY).catch(() => {})
+    }
     this.invalidate()
   }
 
@@ -248,5 +313,117 @@ export class SdkSessionManager {
       }
     })()
     return { loginUrl: flow.loginUrl }
+  }
+}
+
+const ALLOWED_PROXY_METHODS = new Set([
+  'listBots',
+  'listAgentStatuses',
+  'listTranscript',
+  'sendMessage',
+  'listFiles',
+  'listSkills',
+])
+
+export interface LocalSdkProxyHandle {
+  port: number
+  token: string
+  close(): Promise<void>
+}
+
+/**
+ * Starts a loopback-only authenticated HTTP RPC bridge so the standalone MCP server
+ * can invoke SDK methods through the Orca worker without ever writing OAuth tokens to disk.
+ */
+export async function startLocalSdkProxy(
+  sdkManager: { getClient(): Promise<SdkClientLike | null> },
+  proxyInfoPath: string = SDK_PROXY_INFO_PATH
+): Promise<LocalSdkProxyHandle> {
+  const sessionToken = randomBytes(32).toString('hex')
+  const expectedAuth = Buffer.from(`Bearer ${sessionToken}`, 'utf8')
+
+  const server: Server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/rpc') {
+        res.writeHead(404, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'NOT_FOUND' }))
+        return
+      }
+      const authHeader = Buffer.from(String(req.headers.authorization || ''), 'utf8')
+      if (authHeader.length !== expectedAuth.length || !timingSafeEqual(authHeader, expectedAuth)) {
+        res.writeHead(401, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }))
+        return
+      }
+
+      const chunks: Buffer[] = []
+      let total = 0
+      for await (const chunk of req) {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        total += b.length
+        if (total > 512 * 1024) {
+          res.writeHead(413, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ ok: false, error: 'PAYLOAD_TOO_LARGE' }))
+          return
+        }
+        chunks.push(b)
+      }
+
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+      const method = String(payload?.method || '')
+      if (!ALLOWED_PROXY_METHODS.has(method)) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'METHOD_NOT_ALLOWED' }))
+        return
+      }
+
+      const client = (await sdkManager.getClient()) as any
+      if (!client || typeof client[method] !== 'function') {
+        res.writeHead(503, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'SDK_NOT_LOGGED_IN' }))
+        return
+      }
+
+      const args = Array.isArray(payload.args) ? payload.args : []
+      const result = await client[method](...args)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, result }))
+    } catch (err: any) {
+      res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: String(err?.message || err || 'RPC_FAILED') }))
+    }
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  server.unref()
+
+  const addr = server.address()
+  const port = typeof addr === 'object' && addr ? addr.port : 0
+
+  if (proxyInfoPath) {
+    await mkdir(dirname(proxyInfoPath), { recursive: true, mode: 0o700 })
+    await writeFile(
+      proxyInfoPath,
+      JSON.stringify({ port, token: sessionToken, pid: process.pid }) + '\n',
+      { mode: 0o600 }
+    )
+    await chmod(proxyInfoPath, 0o600).catch(() => {})
+  }
+
+  return {
+    port,
+    token: sessionToken,
+    async close() {
+      if (proxyInfoPath) {
+        await rm(proxyInfoPath, { force: true }).catch(() => {})
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    },
   }
 }

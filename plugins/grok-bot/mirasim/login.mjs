@@ -13,13 +13,14 @@ function parseArgs(argv) {
   const opts = {
     appId: 'grok-bot',
     importExisting: false,
-    writeMcpCreds: true,
+    writeMcpCreds: false,
     writeMirasimSecret: true,
     openBrowser: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--import-existing') opts.importExisting = true;
+    else if (arg === '--write-mcp-creds') opts.writeMcpCreds = true;
     else if (arg === '--no-mcp-creds') opts.writeMcpCreds = false;
     else if (arg === '--no-mirasim-secret') opts.writeMirasimSecret = false;
     else if (arg === '--no-browser') opts.openBrowser = false;
@@ -27,15 +28,15 @@ function parseArgs(argv) {
     else if (arg === '-h' || arg === '--help') {
       console.log(`Usage: node mirasim/login.mjs [options]
 
-Authorize cloud Grok Bot via browser OAuth and store credentials locally:
-  1. Writes ~/.config/orca-grok-bot-sdk/credentials.json (0600) for the shared MCP server
-  2. Pipes token via stdin into Mirasim space app secret GROK_BOT_ACCESS_TOKEN
+Authorize cloud Grok Bot (Unofficial community plugin) via browser OAuth:
+  - Pipes token via stdin into Mirasim encrypted space app secret GROK_BOT_ACCESS_TOKEN
+  - Plaintext ~/.config/orca-grok-bot-sdk/credentials.json is NOT written unless --write-mcp-creds is explicitly passed
 
 Options:
   --import-existing      Reuse existing ~/.config/orca-grok-bot-sdk/credentials.json without browser login
   --app-id <id>          Mirasim space app id (default: grok-bot)
   --no-browser           Print login URL instead of opening the browser automatically
-  --no-mcp-creds         Skip writing ~/.config/orca-grok-bot-sdk/credentials.json
+  --write-mcp-creds      Explicitly write local ~/.config/orca-grok-bot-sdk/credentials.json (0600) for standalone MCP use
   --no-mirasim-secret    Skip writing Mirasim space app secret
   -h, --help             Show this help message`);
       process.exit(0);
@@ -47,14 +48,33 @@ Options:
   return opts;
 }
 
+function validateLoginUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ''));
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (/[\u0000-\u001f\u007f\s"'`$&|;<>]/.test(parsed.href)) return null;
+  return parsed.href;
+}
+
 function openUrlInBrowser(url) {
+  const safeUrl = validateLoginUrl(url);
+  if (!safeUrl) return;
   try {
     if (process.platform === 'darwin') {
-      spawn('open', [url], { stdio: 'ignore', detached: true }).unref();
+      spawn('open', [safeUrl], { stdio: 'ignore', detached: true }).unref();
     } else if (process.platform === 'win32') {
-      spawn('cmd', ['/c', 'start', '', url], { stdio: 'ignore', detached: true }).unref();
+      // Avoid cmd.exe shell parsing; invoke Windows URL handler directly
+      spawn('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl], {
+        stdio: 'ignore',
+        detached: true,
+        windowsHide: true,
+      }).unref();
     } else {
-      spawn('xdg-open', [url], { stdio: 'ignore', detached: true }).unref();
+      spawn('xdg-open', [safeUrl], { stdio: 'ignore', detached: true }).unref();
     }
   } catch {
     // Non-fatal: the URL is always printed to stdout

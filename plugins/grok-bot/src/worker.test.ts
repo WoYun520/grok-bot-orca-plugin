@@ -1,8 +1,10 @@
-import { existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { registerWorkerHandlers, type CliRunner, type OrcaCliRunner, type SdkManagerLike, type WorkerTiming } from './worker'
-import { transcriptToReceipts, type SdkClientLike } from './sdk-adapter'
+import { SdkSessionManager, startLocalSdkProxy, transcriptToReceipts, type SdkClientLike } from './sdk-adapter'
 
 const FAST_TIMING: WorkerTiming = {
   waitTimeoutMs: 400,
@@ -652,4 +654,78 @@ test('v0.5.0: openWorkbench, history beforeSeq pagination, agent.state sdk.botRu
   assert.equal(fileRes.receipt.id, 'rcpt-file-1')
 
   await worker.deactivate()
+})
+
+test('v0.6.0: SdkSessionManager stores credentials in secrets:own, migrates & deletes legacy file, and local proxy enforces bearer auth', async () => {
+  const tmpDir = join(tmpdir(), `grok-bot-sec-test-${Date.now()}`)
+  mkdirSync(tmpDir, { recursive: true })
+  const legacyPath = join(tmpDir, 'legacy-credentials.json')
+  const proxyInfoPath = join(tmpDir, 'mcp-proxy.json')
+
+  try {
+    // 1. Legacy plaintext file is migrated into encrypted secretStore and removed from disk
+    writeFileSync(legacyPath, JSON.stringify({ accessToken: 'tok-legacy-123', selectedTeamId: 42 }), 'utf8')
+    const memSecrets = new Map<string, string>()
+    const secretStore = {
+      async get(key: string) { return memSecrets.get(key) ?? null },
+      async set(key: string, value: string) { memSecrets.set(key, value) },
+      async delete(key: string) { memSecrets.delete(key) },
+    }
+    const mgr = new SdkSessionManager({ secretStore, legacyCredsPath: legacyPath })
+    const client = await mgr.getClient()
+    assert.equal(Boolean(client), true)
+    assert.equal(existsSync(legacyPath), false)
+    assert.equal(JSON.parse(memSecrets.get('sdkCredentials') || '{}').accessToken, 'tok-legacy-123')
+
+    // 2. Saving new credentials writes only to secretStore, never creates plaintext file
+    await mgr.saveCredentials({ accessToken: 'tok-new-456', refreshToken: 'ref-789' })
+    assert.equal(existsSync(legacyPath), false)
+    assert.equal(JSON.parse(memSecrets.get('sdkCredentials') || '{}').accessToken, 'tok-new-456')
+
+    // 3. Authenticated local proxy rejects unauthorized/disallowed requests and proxies valid ones
+    const mockProxySdk = {
+      async getClient() {
+        return {
+          async listBots() { return { bots: [{ id: 'b1', name: 'ProxyBot' }] } },
+        } as any
+      },
+    }
+    const proxy = await startLocalSdkProxy(mockProxySdk, proxyInfoPath)
+    try {
+      assert.equal(existsSync(proxyInfoPath), true)
+      const proxyMeta = JSON.parse(readFileSync(proxyInfoPath, 'utf8'))
+      assert.equal(proxyMeta.port, proxy.port)
+      assert.equal(typeof proxyMeta.token, 'string')
+      assert.equal(proxyMeta.accessToken, undefined)
+
+      const unauth = await fetch(`http://127.0.0.1:${proxy.port}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ method: 'listBots', args: [] }),
+      })
+      assert.equal(unauth.status, 401)
+
+      const badMethod = await fetch(`http://127.0.0.1:${proxy.port}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${proxy.token}` },
+        body: JSON.stringify({ method: 'getMe', args: [] }),
+      })
+      assert.equal(badMethod.status, 400)
+
+      const okRes = await fetch(`http://127.0.0.1:${proxy.port}/rpc`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${proxy.token}` },
+        body: JSON.stringify({ method: 'listBots', args: [] }),
+      })
+      assert.equal(okRes.status, 200)
+      const body = await okRes.json()
+      assert.equal(body.ok, true)
+      assert.equal(body.result.bots[0].name, 'ProxyBot')
+    } finally {
+      await proxy.close()
+    }
+    assert.equal(existsSync(proxyInfoPath), false)
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
 })

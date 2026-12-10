@@ -11,7 +11,7 @@
         "ref": "main",
         "path": "plugins/grok-bot"
       },
-      "description": "Dual-engine (grok-bot-sdk direct + GBA fallback) Grok Bot sidebar, wide workbench, SSE live replies, clipboard image staging, Orca dispatch, and built-in 6-tool MCP server.",
+      "description": "Unofficial community plugin (not affiliated with Grok, xAI, or Cursor). Dual-engine (grok-bot-sdk direct with secrets:own keyring + GBA fallback) sidebar, wide workbench, SSE live replies, clipboard image staging, Orca dispatch, and built-in 6-tool MCP server.",
       "categories": [
         "ai",
         "chat",
@@ -154,7 +154,7 @@
         "ref": "main",
         "path": "plugins/muse-browser"
       },
-      "description": "Dual-engine (daily Chrome OpenCLI + background headless CDP) Muse (muse.ai) workbench with real-time auto-sync, inline video playback, sandbox:// file sync, and 5-tool MCP server.",
+      "description": "Unofficial community plugin (not affiliated with muse.ai). Dual-engine (daily Chrome OpenCLI + background headless CDP) muse.ai workbench with multi-language UI support, real-time auto-sync, inline video playback, confined sandbox:// file sync, and 5-tool MCP server.",
       "categories": [
         "ai",
         "chat",
