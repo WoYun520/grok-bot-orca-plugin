@@ -278,6 +278,22 @@
           ]
         }
       ]
+    },
+    {
+      "id": "woyun520.weixin-bot",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/WoYun520/orca-mira-plugins.git",
+        "ref": "main",
+        "path": "plugins/weixin-bot"
+      },
+      "description": "Unofficial community plugin (not affiliated with Tencent Weixin). QR-login Weixin iLink Bot sidebar, wide workbench, bidirectional text/image/file messaging, optional auto-dispatch to Orca Bots, secrets:own encrypted keyring storage, and built-in 4-tool MCP server.",
+      "categories": [
+        "chat",
+        "messaging",
+        "mcp"
+      ],
+      "releases": []
     }
   ]
 }

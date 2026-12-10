@@ -22,7 +22,7 @@ Usage:
 Install one or all Mirasim Space Apps & shared global MCP servers from orca-mira-plugins.
 
 Options:
-  --only <list>       Comma-separated subset: grok-bot,artifact-stage,muse-browser,disk-cleaner (default: all)
+  --only <list>       Comma-separated subset: grok-bot,artifact-stage,muse-browser,disk-cleaner,weixin-bot (default: all)
   --agent <name>      Optional Space App agents.run engine: claude | codex (defaults to Mirasim host default)
   --workspace <dir>   Target Mirasim workspace path (optional; defaults to Mirasim's space apps workspace)
   --internal-net      Use internal:api2.cursor.sh for grok-bot (Clash / Mihomo Fake-IP users)
@@ -195,7 +195,12 @@ if should_install "disk-cleaner"; then
   register_mcp "disk-cleaner" "${REPO_DIR}/plugins/disk-cleaner/src/mcp-server.mjs"
 fi
 
-if [[ "$NO_BRIDGE" != "1" ]] && { should_install "artifact-stage" || should_install "muse-browser" || should_install "disk-cleaner"; }; then
+if should_install "weixin-bot"; then
+  install_space_app "weixin-bot" "微信 Bot (非官方)" "非官方微信 iLink Bot 侧栏收发台与全局 MCP"
+  register_mcp "weixin-bot" "${REPO_DIR}/plugins/weixin-bot/src/mcp-server.mjs"
+fi
+
+if [[ "$NO_BRIDGE" != "1" ]] && { should_install "artifact-stage" || should_install "muse-browser" || should_install "disk-cleaner" || should_install "weixin-bot"; }; then
   BRIDGE_SCRIPT="${REPO_DIR}/mirasim/local-bridge.mjs"
   if [[ -f "$BRIDGE_SCRIPT" ]]; then
     BRIDGE_DIR="${HOME}/.config/orca-mira-plugins"

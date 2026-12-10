@@ -8,6 +8,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { createMuseBridge } from '../plugins/muse-browser/src/muse-bridge.mjs'
 import { createMcpHandler as createDiskMcpHandler } from '../plugins/disk-cleaner/src/mcp-server.mjs'
+import { defaultProxyCaller as callWeixinProxy } from '../plugins/weixin-bot/src/mcp-server.mjs'
 import { getMimeType, scanAllArtifacts } from './artifact-scanner.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -893,6 +894,47 @@ async function handleArtifactRequest(req) {
   }
 }
 
+async function handleWeixinRequest(req) {
+  const reqId = String(req.reqId || Date.now())
+  const action = String(req.action || '')
+  try {
+    if (action === 'sync') {
+      const res = await callWeixinProxy('listMessages', { limit: 60 })
+      await patchAppState('weixin-bot', () => ({
+        connected: Boolean(res?.connected),
+        activePeerId: res?.peerId || null,
+        peers: Array.isArray(res?.peers) ? res.peers : [],
+        messages: Array.isArray(res?.messages) ? res.messages : [],
+        lastReqId: reqId,
+        lastError: null,
+      }))
+      return
+    }
+    if (action === 'send_text') {
+      const text = String(req.text || '').trim()
+      if (!text) throw new Error('消息不能为空')
+      await callWeixinProxy('sendText', { text, peerId: req.peerId || undefined })
+      const res = await callWeixinProxy('listMessages', { limit: 60 })
+      await patchAppState('weixin-bot', () => ({
+        connected: Boolean(res?.connected),
+        activePeerId: res?.peerId || null,
+        peers: Array.isArray(res?.peers) ? res.peers : [],
+        messages: Array.isArray(res?.messages) ? res.messages : [],
+        lastReqId: reqId,
+        lastError: null,
+      }))
+      return
+    }
+    await patchAppState('weixin-bot', () => ({ lastReqId: reqId, lastError: `未知操作: ${action}` }))
+  } catch (err) {
+    await patchAppState('weixin-bot', () => ({
+      connected: false,
+      lastReqId: reqId,
+      lastError: String(err?.message || err || '微信 Bot 未连接'),
+    }))
+  }
+}
+
 async function seedHandledReq(appId) {
   const ws = await getAppWorkspace(appId)
   if (!ws) return
@@ -940,10 +982,12 @@ async function main() {
   await seedHandledReq('muse-browser')
   await seedHandledReq('disk-cleaner')
   await seedHandledReq('artifact-stage')
+  await seedHandledReq('weixin-bot')
 
   await patchAppState('muse-browser', () => ({ lastError: null }))
   await patchAppState('disk-cleaner', () => ({ lastError: null }))
   await patchAppState('artifact-stage', () => ({ lastError: null }))
+  await patchAppState('weixin-bot', () => ({ lastError: null }))
 
   // Warm initial artifact-stage scan on startup so videos/images appear immediately
   void handleArtifactRequest({ reqId: `boot-${Date.now()}`, action: 'scan' })
@@ -952,6 +996,7 @@ async function main() {
     void pollApp('muse-browser', handleMuseRequest)
     void pollApp('disk-cleaner', handleDiskRequest)
     void pollApp('artifact-stage', handleArtifactRequest)
+    void pollApp('weixin-bot', handleWeixinRequest)
   }, 250)
 }
 

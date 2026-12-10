@@ -1,8 +1,8 @@
 # Orca & Mirasim Plugin Suite (`orca-mira-plugins`)
 
-> **一套仓库，双平台通用**：面向 [Orca](https://orca.stably.ai)（自带官方 `orca-catalog.json` v2 目录）与 [Mirasim](https://mirasim.ai)（原生空间应用 + 全局 MCP Server 一键安装）的 4 款实用 AI 工作台插件合集。
+> **一套仓库，双平台通用**：面向 [Orca](https://orca.stably.ai)（自带官方 `orca-catalog.json` v2 目录）与 [Mirasim](https://mirasim.ai)（原生空间应用 + 全局 MCP Server 一键安装）的 **5 款实用 AI 工作台插件合集**。
 >
-> **One monorepo, dual-platform**: 4 practical AI workbench plugins for **Orca** (ships with an official `orca-catalog.json` v2 plugin catalog) and **Mirasim** (native Space Apps + shared global MCP Servers).
+> **One monorepo, dual-platform**: **5** practical AI workbench plugins for **Orca** (ships with an official `orca-catalog.json` v2 plugin catalog) and **Mirasim** (native Space Apps + shared global MCP Servers).
 
 > **Disclaimer / 免责声明**：本仓库内所有插件均为独立开发者维护的**非官方**社区插件，与 Grok、xAI、Cursor、muse.ai、Orca 或 Mirasim 官方无隶属或背书关系。 / All plugins in this repository are **unofficial** community plugins not affiliated with or endorsed by Grok, xAI, Cursor, muse.ai, Orca, or Mirasim.
 
@@ -16,6 +16,7 @@
 | **产物预览台** (`v0.3.0`) | `woyun520.artifact-stage` | 自动扫描项目与 AI 对话产物、打包懒加载防限流、大图 `sips` 高清快览、视频 `Blob URL` + H.264 转码、HTML Shadow DOM 安全渲染、一键发回对话改 | 侧栏 + `.artstage` 大屏 | 空间应用全能预览台（0 Token 视频/图片/HTML/MD + 系统打开） |
 | **Muse 双引擎版 (Unofficial)** (`v0.7.0`) | `woyun520.muse-browser` | 自动 / 日常 Chrome（免重登）/ 后台静默无头 Chrome 双引擎、中英文网页界面兼容、不动本机 `Muse.app`、3.5s 实时自动同步、内嵌视频播放、CVM `fs.read` 直拉 `sandbox://` 文件、5 工具 MCP | 侧栏 + `.musechat` 大屏 + MCP | 空间应用联动台 + 全局 MCP（5 工具） |
 | **空间清理台** (`v0.2.0`) | `woyun520.disk-cleaner` | 🟢 放心清（纯缓存）/ 🟡 建议确认（本地大模型、旧安装包、沉睡 `node_modules`）/ 🔴 大文件 Top 40 三档分级；默认移入废纸篓防误删 + 硬路径保护 + 4 工具 MCP | 侧栏 + `.diskclean` 大屏 + 状态栏 + MCP | 空间应用体检台 + 全局 MCP（4 安全工具） |
+| **微信 Bot (Unofficial)** (`v0.1.0`) | `woyun520.weixin-bot` | 基于腾讯 MIT 开源 iLink Bot 协议，侧栏扫码登录（`secrets:own` 加密存储）、手机微信 ↔ Orca 双向收发文字/截图/文件、一键派发或自动转交 Orca Bot + 4 工具推送 MCP | 侧栏 + `.wxchat` 大屏 + 状态栏 + MCP | 空间应用收发台 + 全局 MCP（4 推送工具） |
 
 ---
 
@@ -32,6 +33,7 @@ orca plugin install woyun520.grok-bot-direct
 orca plugin install woyun520.artifact-stage
 orca plugin install woyun520.muse-browser
 orca plugin install woyun520.disk-cleaner
+orca plugin install woyun520.weixin-bot
 ```
 
 默认快捷键：
@@ -39,6 +41,7 @@ orca plugin install woyun520.disk-cleaner
 - **Muse**：`Cmd+Shift+M`
 - **产物预览台**：`Cmd+Option+A`
 - **空间清理台**：`Cmd+Option+D`
+- **微信 Bot (非官方)**：`Cmd+Option+W`
 
 ---
 
@@ -81,7 +84,8 @@ orca-mira-plugins/
     ├── grok-bot/                 # Grok Bot（Orca + Mirasim + MCP）
     ├── artifact-stage/           # 产物预览台（Orca + Mirasim）
     ├── muse-browser/             # Muse 双引擎联动版（Orca + Mirasim + MCP）
-    └── disk-cleaner/             # 空间清理台（Orca + Mirasim + MCP）
+    ├── disk-cleaner/             # 空间清理台（Orca + Mirasim + MCP）
+    └── weixin-bot/               # 微信 Bot 非官方社区版（Orca + Mirasim + MCP）
 ```
 
 ---

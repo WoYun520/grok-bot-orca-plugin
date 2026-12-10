@@ -1,0 +1,92 @@
+{
+  "manifestVersion": 2,
+  "id": "weixin-bot",
+  "name": "Weixin Bot (Unofficial)",
+  "version": "0.1.0",
+  "description": "非官方社区插件（与腾讯微信官方无隶属关系）| Unofficial community plugin (not affiliated with Tencent Weixin). 基于 MIT 开源 iLink Bot 协议，在 Orca 侧栏扫码登录实现手机微信与 Orca 双向对话、发图发文件、远程派发 Orca Bot 及内置 MCP 推送工具。",
+  "author": {
+    "name": "WoYun520",
+    "url": "https://github.com/WoYun520"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/WoYun520/orca-mira-plugins",
+  "homepage": "https://github.com/WoYun520/orca-mira-plugins",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "weixin-bot-chat",
+        "title": "Weixin Bot (Unofficial)",
+        "icon": "bell",
+        "entry": "src/panel.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "weixin-bot-workbench",
+        "title": "微信 Bot 工作台 (非官方)",
+        "extensions": [".wxchat"],
+        "entry": "src/panel.html",
+        "priority": "default"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "new-wxchat",
+        "title": "微信 Bot 工作台 (非官方)",
+        "extension": ".wxchat",
+        "template": "templates/default.wxchat"
+      }
+    ],
+    "commands": [
+      {
+        "id": "weixin-bot.openPanel",
+        "title": "打开微信 Bot 面板 (非官方)",
+        "when": "global"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "weixin-bot.openPanel",
+        "key": "Mod+Alt+W",
+        "when": "global"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "weixin-bot-status",
+        "text": "微信 Bot (非官方)",
+        "icon": "bell",
+        "tone": "neutral",
+        "tooltip": "打开微信 Bot 非官方社区面板 (Cmd+Option+W)",
+        "command": "weixin-bot.openPanel"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "weixin-bot",
+        "command": "node",
+        "args": [
+          "-e",
+          "Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{const j=JSON.parse(fs.readFileSync(path.join(h,'.config','orca-weixin-bot','mcp-entry.json'),'utf8'));if(j&&j.path)c.push(j.path)}catch{}const dirs=[path.join(h,'Library','Application Support','orca','plugins'),path.join(h,'.config','orca','plugins'),path.join(h,'.orca','plugins'),process.env.APPDATA?path.join(process.env.APPDATA,'orca','plugins'):''].filter(Boolean);for(const d of dirs){try{for(const n of fs.readdirSync(d)){if(n.endsWith('.weixin-bot'))c.push(path.join(d,n,'src','mcp-server.mjs'))}}catch{}}const f=c.find(p=>p&&fs.existsSync(p));if(!f){console.error('weixin-bot MCP server not found');process.exit(1)}const m=await import(url.pathToFileURL(f).href);m.startStdioServer()})"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" },
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "terminal:send" },
+    { "kind": "agent:launch" },
+    { "kind": "notifications:show" }
+  ]
+}

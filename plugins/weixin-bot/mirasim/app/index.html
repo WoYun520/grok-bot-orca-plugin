@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>微信 Bot (非官方)</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="row" style="min-width:0;">
+        <span class="badge" id="statusBadge">等待连接</span>
+        <span class="sub" id="statusSub">非官方 · 0 Token 直连</span>
+      </div>
+      <div class="row">
+        <button class="btn mini" id="syncBtn" type="button">同步消息</button>
+        <button class="icon-btn" id="expandBtn" type="button" title="展开宽屏">⤢</button>
+      </div>
+    </header>
+    <div class="live-bar hidden" id="liveBar">
+      <span class="pulse"></span>
+      <span id="liveText" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">正在同步微信消息…</span>
+      <button class="btn mini" id="cancelBusyBtn" type="button">✕</button>
+    </div>
+    <div class="feed" id="feed">
+      <div class="empty">先在 Orca 中扫码登录「Weixin Bot (Unofficial)」，点右上角「同步消息」即可在 Mirasim 侧栏实时双向收发。</div>
+    </div>
+    <footer class="composer">
+      <textarea class="input" id="msgInput" rows="2" placeholder="回复到手机微信（Enter 发送，0 Token 直发）…"></textarea>
+      <div class="composer-foot">
+        <span class="sub" id="peerHint">非官方社区插件 · 手机微信直连</span>
+        <button class="btn primary" id="sendBtn" type="button">发送</button>
+      </div>
+    </footer>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "id": "weixin-bot",
+  "kind": "app",
+  "title": "微信 Bot (非官方)",
+  "summary": "非官方社区插件（与腾讯微信官方无关联）。0 Token 直连本机微信 Bot 代理，在 Mirasim 侧栏实时查看与回复手机微信消息并一键转空间事项",
+  "icon": "微",
+  "color": "green",
+  "ui": {
+    "root": "apps/weixin-bot",
+    "entry": "index.html",
+    "minWidth": 380
+  },
+  "show": ["command"],
+  "opens": "panel",
+  "permissions": [
+    "files:read",
+    "files:write",
+    "items:write"
+  ],
+  "targets": {
+    "folders": ["app-data/weixin-bot"]
+  },
+  "functions": {
+    "entry": "apps/weixin-bot/functions.js",
+    "timeoutSec": 15
+  },
+  "commands": [
+    { "id": "open-weixin", "title": "微信 Bot (非官方)：打开侧栏" },
+    { "id": "expand-weixin", "title": "微信 Bot (非官方)：展开宽屏" }
+  ],
+  "tools": [
+    {
+      "run": "listWeixinMessages",
+      "description": "读取近期手机微信与桌面之间收发的微信 Bot 消息记录",
+      "args": {
+        "limit": { "type": "number", "description": "返回最近多少条消息，默认 30" }
+      },
+      "returns": "{connected, count, messages: [{id, direction, text, createdAt}]}"
+    }
+  ],
+  "audience": { "to": "members" }
+}
