@@ -11,13 +11,70 @@
         "ref": "main",
         "path": "plugins/grok-bot"
       },
-      "description": "Unofficial community plugin (not affiliated with Grok, xAI, or Cursor). Dual-engine (grok-bot-sdk direct with secrets:own keyring + GBA fallback) sidebar, wide workbench, SSE live replies, clipboard image staging, Orca dispatch, and built-in 6-tool MCP server.",
+      "description": "Unofficial community plugin (not affiliated with Grok, xAI, or Cursor). Low-overhead & hardened dual-engine (grok-bot-sdk with secrets:own keyring + mutual-auth HMAC bridge + keep-alive HTTP + GBA fallback) sidebar, wide workbench, SSE live replies, clipboard image staging, Orca dispatch, and compact 6-tool MCP server.",
       "categories": [
         "ai",
         "chat",
         "mcp"
       ],
       "releases": [
+        {
+          "version": "0.7.0",
+          "commit": "958c87710084e91af43923ef6a5dc488a3bf8f43",
+          "contentHash": "157856f51d163598b08584d5548b77dea6b2d31bb6529da009c03a0725e3b1cf",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Grok Bot (Unofficial)",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Grok Bot (Unofficial)"
+            },
+            {
+              "kind": "commands",
+              "name": "打开 Grok Bot 面板 (非官方)"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Shift+G",
+              "detail": "grok-bot.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "Grok Bot 工作台 (非官方)",
+              "detail": ".grokchat"
+            },
+            {
+              "kind": "newFiles",
+              "name": "Grok Bot 工作台 (非官方)",
+              "detail": ".grokchat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Grok Bot (非官方)"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "grok-bot",
+              "detail": "node -e const f=require('fs'),p=require('path'),h=require('os').homedir();const dirs=[p.join(h,'Library','Application Support','orca','plugins'),p.join(h,'.con…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "secrets:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "grokchat"
+          ],
+          "editorFileTypes": [
+            "grokchat"
+          ]
+        },
         {
           "version": "0.6.0",
           "commit": "c672886330b046203b7affce689dce4763d9a9c7",
@@ -155,13 +212,64 @@
         "ref": "main",
         "path": "plugins/muse-browser"
       },
-      "description": "Unofficial community plugin (not affiliated with muse.ai). Dual-engine (daily Chrome OpenCLI + background headless CDP) muse.ai workbench with multi-language UI support, real-time auto-sync, inline video playback, confined sandbox:// file sync, and 5-tool MCP server.",
+      "description": "Unofficial community plugin (not affiliated with muse.ai or Meta). Low-overhead dual-engine (daily Chrome OpenCLI + background headless CDP with persistent connection & 10-min idle reaping) muse.ai workbench with Chinese/English UI support, real-time auto-sync, inline video playback, confined sandbox:// file sync, external dataDir support, and 5-tool MCP server.",
       "categories": [
         "ai",
         "chat",
         "mcp"
       ],
       "releases": [
+        {
+          "version": "0.8.0",
+          "commit": "958c87710084e91af43923ef6a5dc488a3bf8f43",
+          "contentHash": "4a9fc8032b903c775a997bb96ced43b73885e4c9df24c2e7e614c5b42b865088",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Muse (Unofficial)",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Muse (Unofficial)"
+            },
+            {
+              "kind": "commands",
+              "name": "打开 Muse 面板 (非官方)"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Shift+M",
+              "detail": "muse-browser.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "Muse 工作台 (非官方)",
+              "detail": ".musechat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Muse (非官方)"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "muse-browser",
+              "detail": "node -e const f=require('fs'),p=require('path'),h=require('os').homedir();const dirs=[p.join(h,'Library','Application Support','orca','plugins'),p.join(h,'.con…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "musechat"
+          ],
+          "editorFileTypes": [
+            "musechat"
+          ]
+        },
         {
           "version": "0.7.0",
           "commit": "c672886330b046203b7affce689dce4763d9a9c7",
