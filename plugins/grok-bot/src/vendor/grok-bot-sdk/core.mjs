@@ -1,7 +1,19 @@
-import { randomBytes, randomUUID, createHash, pbkdf2Sync, createDecipheriv } from 'node:crypto';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const API_ORIGIN = 'https://api2.cursor.sh';
+const DEFAULT_API_ORIGIN = 'https://api2.cursor.sh';
+function resolveApiOrigin() {
+  // Test/benchmark hook: a loopback http(s) origin may replace the production API.
+  const raw = process.env.GROK_BOT_API_ORIGIN;
+  if (!raw) return DEFAULT_API_ORIGIN;
+  try {
+    const u = new URL(raw);
+    const loopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+    if (u.protocol === 'https:' || (u.protocol === 'http:' && loopback)) return u.origin;
+  } catch {}
+  return DEFAULT_API_ORIGIN;
+}
+export const API_ORIGIN = resolveApiOrigin();
 const fixedError = code => new Error(code);
 
 export function createLogin() {
@@ -12,26 +24,9 @@ export function createLogin() {
   return {uuid,verifier,loginUrl:url.toString()};
 }
 
-export function decryptMacSecret(value, password) {
-  try {
-    const bytes = Buffer.from(value,'base64');
-    if (bytes.subarray(0,3).toString() !== 'v10' || bytes.length < 19) throw fixedError('FORMAT');
-    const key=pbkdf2Sync(password,'saltysalt',1003,16,'sha1');
-    try {
-      const decipher=createDecipheriv('aes-128-cbc',key,Buffer.alloc(16,32));
-      return Buffer.concat([decipher.update(bytes.subarray(3)),decipher.final()]).toString('utf8');
-    } finally {key.fill(0);}
-  } catch {throw fixedError('CREDENTIAL_DECRYPT_FAILED');}
-}
-
-export function selectDesktopAccount(doc) {
-  let record;
-  try {record=JSON.parse(doc['cursor-accounts']);} catch {throw fixedError('ACCOUNT_STORE_INVALID');}
-  if (typeof record.active !== 'string' || !record.accounts?.[record.active]) throw fixedError('NO_ACTIVE_ACCOUNT');
-  const active=record.accounts[record.active];
-  if (typeof active['cursor-access-token'] !== 'string') throw fixedError('ACCESS_TOKEN_MISSING');
-  return {encryptedAccessToken:active['cursor-access-token'],encryptedTeamId:active['cursor-selected-team-id'],storedMachineId:doc['cursor-machine-id']};
-}
+// The upstream SDK's desktop Keychain readers (decryptMacSecret,
+// selectDesktopAccount, desktop.mjs) are not shipped: this plugin never reads
+// another app's credentials.
 
 export function validateOrigin(value, kind) {
   try {

@@ -1,30 +1,33 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, open, readFile, stat, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { constants as fsConstants } from 'node:fs'
+import { lstat, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { pipeline } from 'node:stream/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createMuseBridge, type MuseBridge } from './muse-bridge.mjs'
+import { decideOpenAction } from './open-policy.mjs'
+import { CONFIG_DIR as DEFAULT_CONFIG_DIR, resolvePaths } from './paths.mjs'
 import type { MuseBootstrapResult, MuseEnginePref, MuseHistoryResult, MuseSendResult, MuseSyncResult, OrcaDispatchTargets } from './protocol'
 
 const execFileAsync = promisify(execFile)
 const PLUGIN_ID_SUFFIX = '.muse-browser'
 const STATUS_BAR_ID = 'muse-browser-status'
-const CONFIG_DIR = join(homedir(), '.config', 'orca-muse-browser')
-const MEDIA_CACHE_DIR = join(tmpdir(), 'orca-muse-browser-media')
-const DEFAULT_CHUNK_BYTES = 36 * 1024 // 36 KiB raw -> 48 KiB base64 (safely under 64 KiB IPC cap)
-const SAFE_DIRECT_OPEN_EXTS = new Set([
-  '.png', '.jpg', '.jpeg', '.webp', '.gif',
-  '.mp4', '.m4v', '.mov', '.webm',
-  '.txt', '.md', '.markdown', '.pdf',
-])
-
-export function isSafeDirectOpenExtension(filePath: string): boolean {
-  return SAFE_DIRECT_OPEN_EXTS.has(extname(String(filePath || '')).toLowerCase())
+// Short and visible wherever the plugin names itself: a community plugin, not
+// affiliated with or endorsed by muse.ai or Meta.
+const STATUS_BAR_LABEL = 'Muse (非官方)'
+// Resolved on first use, not at import: the user's config.json is read only
+// when a default path is actually needed (tests inject their own folders).
+let cachedPaths: ReturnType<typeof resolvePaths> | null = null
+function userPaths(): ReturnType<typeof resolvePaths> {
+  if (!cachedPaths) cachedPaths = resolvePaths()
+  return cachedPaths
 }
+const DEFAULT_CHUNK_BYTES = 36 * 1024 // 36 KiB raw -> 48 KiB base64 (safely under 64 KiB IPC cap)
 
 export type OrcaCliRunner = (args: string[], timeoutMs?: number) => Promise<{ ok: boolean; data?: any; code?: string }>
 
@@ -76,11 +79,23 @@ export interface WorkerOptions {
   bridge?: MuseBridge
   orcaCli?: OrcaCliRunner
   writeMcpPointer?: boolean
+  /** Where mcp-entry.json and workbench.musechat go; defaults to ~/.config/orca-muse-browser (tests pass a temp dir). */
+  configDir?: string
+  /** Runs macOS `open` with these arguments; tests inject a recorder. */
+  systemOpen?: (args: string[]) => Promise<void>
+  /** Where downloaded media and sandbox files are cached; defaults to <dataDir>/media-cache. */
+  mediaCacheDir?: string
 }
 
 export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptions = {}): void {
-  const bridge = options.bridge || createMuseBridge()
+  const bridge = options.bridge || createMuseBridge({ log: (message: string) => orca.log(message) })
   const orcaCli = options.orcaCli || defaultOrcaCliRunner
+  const CONFIG_DIR = options.configDir || DEFAULT_CONFIG_DIR
+  // Media previews used to go to the system temp folder; now they live next to
+  // the browser profile (MUSE_BROWSER_DATA_DIR), so an external disk takes them.
+  // Resolved on first use so the user's config is only read when needed.
+  const mediaCacheDir = (): string => options.mediaCacheDir || userPaths().mediaCacheDir
+  const systemOpen = options.systemOpen || (async (args: string[]) => { await execFileAsync('open', args, { timeout: 6000 }) })
   let cachedSelfPluginKey: string | null = null
   let activeRunningSessionId: string | null = null
   const mediaFiles = new Map<string, { path: string; mimeType: string; size: number; label: string }>()
@@ -118,9 +133,9 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
     void orca.host
       .call('statusBar.update', {
         id: STATUS_BAR_ID,
-        text: connected ? `Muse${tag ? ' · ' + tag : ''} (${count})` : needsLogin ? 'Muse · 需登录' : 'Muse · 未连接',
+        text: connected ? `${STATUS_BAR_LABEL}${tag ? ' · ' + tag : ''} (${count})` : needsLogin ? `${STATUS_BAR_LABEL} · 需登录` : `${STATUS_BAR_LABEL} · 未连接`,
         tone: connected ? 'neutral' : 'warning',
-        tooltip: '打开 Muse 面板 (Cmd+Shift+M)',
+        tooltip: '打开非官方 Muse 面板 (Cmd+Shift+M)',
       })
       .catch(() => {})
   }
@@ -220,8 +235,10 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
   })
 
   orca.panels.handle('muse.startLogin', async () => {
-    return bridge.startLogin({
+    orca.log('login: opening the visible Muse login window')
+    const res = await bridge.startLogin({
       onLoggedIn() {
+        orca.log('login: completed, silent engine is up')
         orca.panels.post('muse.loginComplete', { ok: true })
         void orca.host
           .call('notifications.show', {
@@ -230,7 +247,16 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
           })
           .catch(() => {})
       },
+      onLoginFailed(reason: string) {
+        orca.log(`login: not completed: ${reason}`)
+        orca.panels.post('muse.loginFailed', { error: reason })
+        void orca.host
+          .call('notifications.show', { title: 'Muse 登录未完成', body: reason.slice(0, 200) })
+          .catch(() => {})
+      },
     })
+    if (!res.ok) orca.log(`login: could not open the login window: ${res.error || 'unknown error'}`)
+    return res
   })
 
   orca.panels.handle('muse.stopEngine', async () => {
@@ -251,7 +277,25 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
     const res = await bridge.syncSnapshot({
       sessionId: input?.sessionId || null,
       isPrimary: Boolean(input?.isPrimary),
+      token: input?.token || null,
     })
+    if (res.unchanged) {
+      return {
+        connected: res.connected,
+        needsLogin: res.needsLogin,
+        enginePref: res.enginePref,
+        activeEngine: res.activeEngine,
+        bridgeError: res.error,
+        sessions: [],
+        sessionId: input?.sessionId || null,
+        isPrimary: Boolean(input?.isPrimary),
+        messages: [],
+        isGenerating: Boolean(res.isGenerating),
+        transcriptStale: false,
+        token: res.token ?? null,
+        unchanged: true,
+      }
+    }
     updateStatusBar(res.connected, res.sessions.length, res.needsLogin, res.activeEngine)
     return {
       connected: res.connected,
@@ -265,6 +309,7 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
       messages: res.messages,
       isGenerating: res.isGenerating,
       transcriptStale: res.transcriptStale,
+      token: res.token ?? null,
     }
   })
 
@@ -274,10 +319,10 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
       return { dataUrl: posterCache.get(cacheId) ?? null }
     }
     try {
-      await mkdir(MEDIA_CACHE_DIR, { recursive: true })
+      await mkdir(mediaCacheDir(), { recursive: true })
       const hash = createHash('sha256').update(cacheId).digest('hex').slice(0, 14)
-      const rawImgPath = join(MEDIA_CACHE_DIR, `poster-raw-${hash}.img`)
-      const outJpg = join(MEDIA_CACHE_DIR, `poster-${hash}.jpg`)
+      const rawImgPath = join(mediaCacheDir(), `poster-raw-${hash}.img`)
+      const outJpg = join(mediaCacheDir(), `poster-${hash}.jpg`)
 
       if (!existsSync(outJpg)) {
         const preferred = kind === 'video' ? posterBlobUrl : blobUrl
@@ -322,20 +367,19 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
     if (ext === '.mp4' || ext === '.m4v') return { kind: 'video', mimeType: 'video/mp4', ext }
     if (ext === '.mov') return { kind: 'video', mimeType: 'video/quicktime', ext }
     if (ext === '.webm') return { kind: 'video', mimeType: 'video/webm', ext }
-    if (ext === '.pdf') return { kind: 'binary', mimeType: 'application/pdf', ext: '.pdf' }
     if (ext === '.txt' || ext === '.json' || ext === '.yaml' || ext === '.yml' || ext === '.csv' || ext === '.html' || ext === '.py' || ext === '.js' || ext === '.ts' || ext === '.css') {
       return { kind: 'text', mimeType: 'text/plain; charset=utf-8', ext }
     }
-    return { kind: 'binary', mimeType: 'application/octet-stream', ext: '.bin' }
+    return { kind: 'binary', mimeType: 'application/octet-stream', ext: ext || '.bin' }
   }
 
   orca.panels.handle('muse.prepareMedia', async ({ sessionId, isPrimary, msgId, mediaKey, kind, label, mimeType, blobUrl, path: sandboxPath }) => {
     const cacheKey = createHash('sha256').update(`${sessionId}::${mediaKey}`).digest('hex').slice(0, 16)
     const ext = kind === 'video' ? '.mp4' : '.jpg'
-    const destPath = join(MEDIA_CACHE_DIR, `${cacheKey}${ext}`)
+    const destPath = join(mediaCacheDir(), `${cacheKey}${ext}`)
 
     try {
-      await mkdir(MEDIA_CACHE_DIR, { recursive: true })
+      await mkdir(mediaCacheDir(), { recursive: true })
       let size = 0
       let resolvedMime = mimeType || (kind === 'video' ? 'video/mp4' : 'image/jpeg')
 
@@ -382,7 +426,7 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
         const codec = (lines[0] || '').toLowerCase()
         const pixFmt = (lines[1] || '').toLowerCase()
         if (codec && (codec !== 'h264' || (pixFmt && pixFmt !== 'yuv420p'))) {
-          const compatPath = join(MEDIA_CACHE_DIR, `${cacheKey}-h264.mp4`)
+          const compatPath = join(mediaCacheDir(), `${cacheKey}-h264.mp4`)
           if (!existsSync(compatPath)) {
             await execFileAsync(
               ffmpegBin,
@@ -428,10 +472,10 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
     const info = classifySandboxFile(clean)
     const fileName = basename(clean.replace(/^sandbox:\/\//i, '')) || label || 'muse-file'
     const cacheKey = createHash('sha256').update(`sandbox::${clean}`).digest('hex').slice(0, 16)
-    const destPath = join(MEDIA_CACHE_DIR, `sb-${cacheKey}${info.ext}`)
+    const destPath = join(mediaCacheDir(), `sb-${cacheKey}${info.ext}`)
 
     try {
-      await mkdir(MEDIA_CACHE_DIR, { recursive: true })
+      await mkdir(mediaCacheDir(), { recursive: true })
       let size = 0
       if (existsSync(destPath)) {
         const st = await stat(destPath)
@@ -536,13 +580,22 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
     }
   })
 
+  // Hands a downloaded file to the system. Only plain media and documents
+  // (see open-policy.mjs) go to the default app; anything else is shown in
+  // Finder with `open -R` so a .command/.sh/.app/.webloc/… can never run.
   orca.panels.handle('muse.openMediaSystem', async ({ cacheKey, saveToDownloads, label }) => {
     const entry = mediaFiles.get(cacheKey)
-    if (!entry || !existsSync(entry.path)) return { ok: false }
+    if (!entry || !existsSync(entry.path)) return { ok: false, reason: '缓存文件不存在' }
     try {
+      // Only a regular file in the cache is ever copied or handed to `open`.
+      const st = await lstat(entry.path).catch(() => null)
+      if (!st || st.isSymbolicLink() || !st.isFile()) {
+        orca.log(`openMediaSystem refused ${entry.path}: not a regular file`)
+        return { ok: false, reason: '缓存文件不是普通文件' }
+      }
       if (saveToDownloads) {
         const isVideo = entry.mimeType.includes('video')
-        const destDir = join(homedir(), 'Downloads', isVideo ? '视频' : 'Muse')
+        const destDir = join(userPaths().downloadDir, isVideo ? '视频' : 'Muse')
         await mkdir(destDir, { recursive: true })
         const origExt = extname(entry.path) || (isVideo ? '.mp4' : '')
         const safeBase = String(label || entry.label || cacheKey)
@@ -550,24 +603,28 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
           .slice(0, 80)
         const finalName = extname(safeBase) ? safeBase : `${safeBase}${origExt}`
         const savedPath = join(destDir, finalName)
-        await copyFile(entry.path, savedPath)
+        await copyRegularFile(entry.path, savedPath)
+        let revealed = false
         if (process.platform === 'darwin') {
-          await execFileAsync('open', ['-R', savedPath], { timeout: 6000 }).catch(() => {})
+          revealed = await systemOpen(['-R', savedPath]).then(() => true, () => false)
         }
-        return { ok: true, savedPath }
+        return { ok: true, savedPath, revealed }
       }
-      if (process.platform === 'darwin') {
-        // Only open safe media/document extensions directly; reveal any other/script/binary file in Finder
-        if (isSafeDirectOpenExtension(entry.path)) {
-          await execFileAsync('open', [entry.path], { timeout: 6000 })
-        } else {
-          await execFileAsync('open', ['-R', entry.path], { timeout: 6000 })
-        }
-        return { ok: true }
+      if (process.platform !== 'darwin') return { ok: false, reason: '仅支持 macOS' }
+      const decision = decideOpenAction(entry.path, st)
+      if (decision.action === 'refuse') {
+        orca.log(`openMediaSystem refused ${entry.path}: ${decision.reason}`)
+        return { ok: false, reason: decision.reason }
       }
-      return { ok: false }
-    } catch {
-      return { ok: false }
+      if (decision.action === 'reveal') {
+        orca.log(`openMediaSystem revealed instead of opening ${entry.path}: ${decision.reason}`)
+        await systemOpen(['-R', entry.path])
+        return { ok: true, revealed: true, reason: decision.reason }
+      }
+      await systemOpen([entry.path])
+      return { ok: true }
+    } catch (err: any) {
+      return { ok: false, reason: String(err?.message || err || '打开失败') }
     }
   })
 
@@ -704,6 +761,34 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WorkerOptio
     }
     return { ok: false }
   })
+}
+
+// Copies through descriptors, never by path: the source is opened without
+// following symlinks and must be a regular file; the bytes go to an exclusive
+// temp file next to the destination that is renamed into place.
+async function copyRegularFile(src: string, dest: string): Promise<void> {
+  const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0
+  const input = await open(src, fsConstants.O_RDONLY | noFollow)
+  try {
+    const st = await input.stat()
+    if (!st.isFile()) throw new Error('source is not a regular file')
+    const existing = await lstat(dest).catch(() => null)
+    if (existing && (existing.isSymbolicLink() || !existing.isFile())) throw new Error('destination is not a regular file')
+    const tmp = join(dirname(dest), `.${basename(dest)}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.part`)
+    let output = await open(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600)
+    try {
+      await pipeline(input.createReadStream({ autoClose: false }), output.createWriteStream({ autoClose: false }))
+      await output.close()
+      output = null as any
+      await rename(tmp, dest)
+    } catch (err) {
+      if (output) await output.close().catch(() => {})
+      await rm(tmp, { force: true }).catch(() => {})
+      throw err
+    }
+  } finally {
+    await input.close().catch(() => {})
+  }
 }
 
 export default function activate(orca: OrcaWorkerApi): void {

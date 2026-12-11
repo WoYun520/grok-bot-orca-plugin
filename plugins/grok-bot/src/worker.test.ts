@@ -1,10 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { registerWorkerHandlers, type CliRunner, type OrcaCliRunner, type SdkManagerLike, type WorkerTiming } from './worker'
-import { SdkSessionManager, startLocalSdkProxy, transcriptToReceipts, type SdkClientLike } from './sdk-adapter'
+import { isSdkLoginUrl, registerWorkerHandlers, type CliRunner, type OrcaCliRunner, type SdkManagerLike, type WorkerTiming } from './worker'
+import { transcriptToReceipts, type SdkClientLike } from './sdk-adapter'
+
+// Tests never touch ~/.config/orca-grok-bot-sdk: the pointer file, the
+// workbench file and the bridge handle all go to a throw-away folder.
+const TEST_CONFIG_DIR = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'grok-bot-test-'))
+process.on('exit', () => rmSync(TEST_CONFIG_DIR, { recursive: true, force: true }))
 
 const FAST_TIMING: WorkerTiming = {
   waitTimeoutMs: 400,
@@ -28,6 +34,8 @@ function createMockWorker(
     orcaCli?: OrcaCliRunner
     sdk?: SdkManagerLike
     launcher?: () => Promise<void>
+    openUrl?: (url: string) => Promise<void>
+    bridgeHandleDir?: string | null
   } = {}
 ) {
   const host = mockHost({
@@ -47,12 +55,113 @@ function createMockWorker(
         opts.launcher || (async () => {}),
         FAST_TIMING,
         opts.orcaCli || defaultMockOrca,
-        opts.sdk || NO_SDK
+        opts.sdk || NO_SDK,
+        opts.openUrl || (async () => {}),
+        { configDir: TEST_CONFIG_DIR, bridgeHandleDir: opts.bridgeHandleDir === undefined ? null : opts.bridgeHandleDir, writeMcpPointer: false }
       )
     },
   }
   return { host, mod }
 }
+
+// Exactly what the vendored SDK's createLogin() builds (core.mjs): sha256 challenge
+// in base64url (43 chars), a v4 UUID, and three fixed parameters.
+const CHALLENGE = createHash('sha256').update('verifier-for-tests').digest('base64url')
+const GOOD_LOGIN_URL = `https://cursor.com/loginDeepControl?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login&redirectTarget=sand&supportsSelectedTeamLogin=true`
+
+test('isSdkLoginUrl accepts only the exact createLogin() shape and refuses injection attempts', () => {
+  assert.equal(CHALLENGE.length, 43)
+  assert.equal(isSdkLoginUrl(GOOD_LOGIN_URL), true)
+  for (let i = 0; i < 50; i++) {
+    const url = new URL('/loginDeepControl', 'https://cursor.com')
+    url.search = new URLSearchParams({ challenge: createHash('sha256').update(String(Math.random())).digest('base64url'), uuid: randomUUID(), mode: 'login', redirectTarget: 'sand', supportsSelectedTeamLogin: 'true' }).toString()
+    assert.equal(isSdkLoginUrl(url.toString()), true, url.toString())
+  }
+  // Every one of the five keys is required; none may vary from what createLogin() sets.
+  assert.equal(isSdkLoginUrl(`https://cursor.com/loginDeepControl?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login`), false, 'fixed keys missing')
+  assert.equal(isSdkLoginUrl(GOOD_LOGIN_URL.replace('redirectTarget=sand', 'redirectTarget=web')), false)
+  assert.equal(isSdkLoginUrl(GOOD_LOGIN_URL.replace('supportsSelectedTeamLogin=true', 'supportsSelectedTeamLogin=false')), false)
+  assert.equal(isSdkLoginUrl(GOOD_LOGIN_URL.replace('uuid=5d41402a-bc4b-4a2e', 'uuid=5d41402a-bc4b-1a2e')), false, 'not a v4 uuid')
+  const bad: unknown[] = [
+    // wrong site / scheme / path
+    `https://evil.example/loginDeepControl?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login&redirectTarget=sand&supportsSelectedTeamLogin=true`,
+    `http://cursor.com/loginDeepControl?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login&redirectTarget=sand&supportsSelectedTeamLogin=true`,
+    `https://cursor.com/other?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login&redirectTarget=sand&supportsSelectedTeamLogin=true`,
+    `https://cursor.com.evil.example/loginDeepControl?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login&redirectTarget=sand&supportsSelectedTeamLogin=true`,
+    `https://user:pw@cursor.com/loginDeepControl?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login&redirectTarget=sand&supportsSelectedTeamLogin=true`,
+    `https://cursor.com:8443/loginDeepControl?challenge=${CHALLENGE}&uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10&mode=login&redirectTarget=sand&supportsSelectedTeamLogin=true`,
+    'https://cursor.com/loginDeepControl',
+    // shell metacharacters, whitespace, control characters, percent-encoding
+    GOOD_LOGIN_URL + '&x=1|calc',
+    GOOD_LOGIN_URL + '^',
+    GOOD_LOGIN_URL + ';rm',
+    GOOD_LOGIN_URL + '%26calc',
+    GOOD_LOGIN_URL + '"',
+    GOOD_LOGIN_URL + "'",
+    GOOD_LOGIN_URL + ' ',
+    GOOD_LOGIN_URL + '\n',
+    GOOD_LOGIN_URL + '\u0000',
+    GOOD_LOGIN_URL + '#frag',
+    GOOD_LOGIN_URL.replace('redirectTarget=sand', 'redirectTarget=sand%20calc'),
+    GOOD_LOGIN_URL.replace('mode=login', 'mode=login=1'),
+    // unknown, repeated or malformed keys / values
+    GOOD_LOGIN_URL + '&evil=1',
+    GOOD_LOGIN_URL + '&mode=login',
+    GOOD_LOGIN_URL.replace('mode=login', 'mode=logout'),
+    GOOD_LOGIN_URL.replace('uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10', 'uuid=not-a-uuid'),
+    GOOD_LOGIN_URL.replace('supportsSelectedTeamLogin=true', 'supportsSelectedTeamLogin=yes'),
+    GOOD_LOGIN_URL.replace(`challenge=${CHALLENGE}`, 'challenge=short'),
+    GOOD_LOGIN_URL.replace(`challenge=${CHALLENGE}`, `challenge=${CHALLENGE}A`),
+    'not a url',
+    42,
+    null,
+    'x'.repeat(2000),
+  ]
+  for (const b of bad) assert.equal(isSdkLoginUrl(b), false, `refused: ${String(b).slice(0, 100)}`)
+})
+
+test('sdk.openLoginUrl opens only the pending authorization link this worker generated, through the injected opener, and logs it', async () => {
+  const opened: string[] = []
+  const runner: CliRunner = async () => ({ ok: false, code: 'MOCK_UNSET' })
+  let finishLogin: ((ok: boolean) => void) | null = null
+  const sdk: SdkManagerLike = {
+    async getClient() { return null },
+    invalidate() {},
+    startBrowserLogin(onComplete) {
+      finishLogin = (ok) => onComplete(ok, ok ? undefined : 'LOGIN_TIMED_OUT')
+      return { loginUrl: GOOD_LOGIN_URL }
+    },
+  }
+  const { host, mod } = createMockWorker(runner, { sdk, openUrl: async (url) => { opened.push(url) } })
+  const worker = await mountWorker(mod, { host })
+  const good = GOOD_LOGIN_URL
+  // Before loginStart nothing is pending: even a well-formed link is refused.
+  const early: any = await worker.request('sdk.openLoginUrl', { url: good })
+  assert.equal(early.ok, false)
+  const flow: any = await worker.request('sdk.loginStart')
+  assert.equal(flow.loginUrl, good)
+  const ok: any = await worker.request('sdk.openLoginUrl', { url: good })
+  assert.equal(ok.ok, true)
+  assert.deepEqual(opened, [good])
+  // Another well-formed cursor.com link that this worker did not generate is refused.
+  const other = good.replace('uuid=5d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10', 'uuid=1d41402a-bc4b-4a2e-9a3f-0c7e2b1d9f10')
+  assert.equal(isSdkLoginUrl(other), true)
+  const foreign: any = await worker.request('sdk.openLoginUrl', { url: other })
+  assert.equal(foreign.ok, false)
+  for (const bad of ['https://evil.example/loginDeepControl', 'http://cursor.com/loginDeepControl?x=1', 'https://cursor.com/other', good + '&a=1|calc', 'not a url', 42]) {
+    const r: any = await worker.request('sdk.openLoginUrl', { url: bad as any })
+    assert.equal(r.ok, false, `refused: ${String(bad)}`)
+  }
+  assert.equal(opened.length, 1)
+  assert.ok(worker.logs.some((l) => /authorization link opened/.test(String(l))))
+  assert.ok(worker.logs.some((l) => /refused to open/.test(String(l))))
+  // Once the login finished, the link is no longer pending.
+  finishLogin!(true)
+  await new Promise((r) => setTimeout(r, 10))
+  const late: any = await worker.request('sdk.openLoginUrl', { url: good })
+  assert.equal(late.ok, false)
+  assert.equal(opened.length, 1)
+})
 
 test('bootstrap sorts main and pinned bots first and restores selection', async () => {
   const runner: CliRunner = async (args) => {
@@ -654,78 +763,4 @@ test('v0.5.0: openWorkbench, history beforeSeq pagination, agent.state sdk.botRu
   assert.equal(fileRes.receipt.id, 'rcpt-file-1')
 
   await worker.deactivate()
-})
-
-test('v0.6.0: SdkSessionManager stores credentials in secrets:own, migrates & deletes legacy file, and local proxy enforces bearer auth', async () => {
-  const tmpDir = join(tmpdir(), `grok-bot-sec-test-${Date.now()}`)
-  mkdirSync(tmpDir, { recursive: true })
-  const legacyPath = join(tmpDir, 'legacy-credentials.json')
-  const proxyInfoPath = join(tmpDir, 'mcp-proxy.json')
-
-  try {
-    // 1. Legacy plaintext file is migrated into encrypted secretStore and removed from disk
-    writeFileSync(legacyPath, JSON.stringify({ accessToken: 'tok-legacy-123', selectedTeamId: 42 }), 'utf8')
-    const memSecrets = new Map<string, string>()
-    const secretStore = {
-      async get(key: string) { return memSecrets.get(key) ?? null },
-      async set(key: string, value: string) { memSecrets.set(key, value) },
-      async delete(key: string) { memSecrets.delete(key) },
-    }
-    const mgr = new SdkSessionManager({ secretStore, legacyCredsPath: legacyPath })
-    const client = await mgr.getClient()
-    assert.equal(Boolean(client), true)
-    assert.equal(existsSync(legacyPath), false)
-    assert.equal(JSON.parse(memSecrets.get('sdkCredentials') || '{}').accessToken, 'tok-legacy-123')
-
-    // 2. Saving new credentials writes only to secretStore, never creates plaintext file
-    await mgr.saveCredentials({ accessToken: 'tok-new-456', refreshToken: 'ref-789' })
-    assert.equal(existsSync(legacyPath), false)
-    assert.equal(JSON.parse(memSecrets.get('sdkCredentials') || '{}').accessToken, 'tok-new-456')
-
-    // 3. Authenticated local proxy rejects unauthorized/disallowed requests and proxies valid ones
-    const mockProxySdk = {
-      async getClient() {
-        return {
-          async listBots() { return { bots: [{ id: 'b1', name: 'ProxyBot' }] } },
-        } as any
-      },
-    }
-    const proxy = await startLocalSdkProxy(mockProxySdk, proxyInfoPath)
-    try {
-      assert.equal(existsSync(proxyInfoPath), true)
-      const proxyMeta = JSON.parse(readFileSync(proxyInfoPath, 'utf8'))
-      assert.equal(proxyMeta.port, proxy.port)
-      assert.equal(typeof proxyMeta.token, 'string')
-      assert.equal(proxyMeta.accessToken, undefined)
-
-      const unauth = await fetch(`http://127.0.0.1:${proxy.port}/rpc`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ method: 'listBots', args: [] }),
-      })
-      assert.equal(unauth.status, 401)
-
-      const badMethod = await fetch(`http://127.0.0.1:${proxy.port}/rpc`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${proxy.token}` },
-        body: JSON.stringify({ method: 'getMe', args: [] }),
-      })
-      assert.equal(badMethod.status, 400)
-
-      const okRes = await fetch(`http://127.0.0.1:${proxy.port}/rpc`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${proxy.token}` },
-        body: JSON.stringify({ method: 'listBots', args: [] }),
-      })
-      assert.equal(okRes.status, 200)
-      const body = await okRes.json()
-      assert.equal(body.ok, true)
-      assert.equal(body.result.bots[0].name, 'ProxyBot')
-    } finally {
-      await proxy.close()
-    }
-    assert.equal(existsSync(proxyInfoPath), false)
-  } finally {
-    rmSync(tmpDir, { recursive: true, force: true })
-  }
 })

@@ -1,26 +1,43 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
+import { readFile, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { createLogin, GrokBotClient, pollLogin, type Bot, type BotEvent, type TranscriptEntry } from './vendor/grok-bot-sdk/sdk.mjs'
 import type { GrokBotItem, GrokReceipt, GrokReply } from './protocol'
+import { keepAliveFetch } from './keepalive-fetch.mjs'
 
-export const SDK_SECRET_KEY = 'sdkCredentials'
-export const LEGACY_SDK_CREDENTIALS_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'credentials.json')
-export const SDK_PROXY_INFO_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'mcp-proxy.json')
-
-export interface SecretStoreLike {
-  get(key: string): Promise<string | null>
-  set(key: string, value: string): Promise<void>
-  delete?(key: string): Promise<void>
-}
+/** Key of the one secret this plugin keeps in Orca's encrypted store (`secrets:own`). */
+export const SDK_CREDENTIALS_SECRET_KEY = 'sdk.credentials'
+/** Where releases before 0.6.1 kept the OAuth tokens in plaintext. Read once to migrate, never written. */
+export const LEGACY_CREDENTIALS_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'credentials.json')
 
 export interface SdkCredentials {
   accessToken: string
   refreshToken?: string
   selectedTeamId?: number
+}
+
+/** The subset of Orca's SecretsApi the session manager needs. */
+export interface SecretsLike {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string): Promise<void>
+  delete(key: string): Promise<void>
+}
+
+export function parseSdkCredentials(raw: unknown): SdkCredentials | null {
+  let obj: any = raw
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw)
+    } catch {
+      return null
+    }
+  }
+  if (!obj || typeof obj !== 'object' || typeof obj.accessToken !== 'string' || !obj.accessToken.trim()) return null
+  const creds: SdkCredentials = { accessToken: obj.accessToken.trim() }
+  if (typeof obj.refreshToken === 'string' && obj.refreshToken) creds.refreshToken = obj.refreshToken
+  if (typeof obj.selectedTeamId === 'number' && Number.isFinite(obj.selectedTeamId)) creds.selectedTeamId = obj.selectedTeamId
+  return creds
 }
 
 export interface SdkClientLike {
@@ -194,114 +211,240 @@ export function normalizeSdkBot(
   }
 }
 
-export class SdkSessionManager {
-  private secretStore: SecretStoreLike | null
-  private legacyCredsPath: string | null
-  private cachedClient: SdkClientLike | null = null
-  private cachedCredsRaw: string | null = null
-  private migratedLegacy = false
+export interface SdkSessionManagerOptions {
+  /** Orca's `orca.secrets` (the plugin declares `secrets:own`). */
+  secrets: SecretsLike
+  /** A plaintext credentials file an older release left; imported into secrets once, then deleted. `null` disables. */
+  legacyCredentialsPath?: string | null
+  log?: (message: string) => void
+  /** Test hooks: the browser login flow and the SDK client factory. */
+  login?: { createLogin: typeof createLogin; pollLogin: typeof pollLogin }
+  createClient?: (creds: SdkCredentials) => SdkClientLike
+}
 
-  constructor(options: { secretStore?: SecretStoreLike | null; legacyCredsPath?: string | null } = {}) {
-    this.secretStore = options.secretStore ?? null
-    this.legacyCredsPath = options.legacyCredsPath === undefined ? LEGACY_SDK_CREDENTIALS_PATH : options.legacyCredsPath
+const SECRET_CACHE_MS = 5000
+
+type SecretRead = { ok: true; value: string | null } | { ok: false }
+
+/**
+ * Holds the SDK session for the worker. Credentials live only in Orca's
+ * encrypted secrets (OS keyring); nothing here writes a plaintext file.
+ */
+export class SdkSessionManager {
+  private readonly secrets: SecretsLike
+  private readonly legacyPath: string | null
+  private readonly log: (message: string) => void
+  private readonly login: { createLogin: typeof createLogin; pollLogin: typeof pollLogin }
+  private readonly createClient: (creds: SdkCredentials) => SdkClientLike
+  private cached: { raw: string; client: SdkClientLike } | null = null
+  private cachedAt = 0
+  /** Bumped by every write; a read that started before a write never installs its stale result. */
+  private generation = 0
+  private legacyDone = false
+  private legacyWork: Promise<void> | null = null
+  private secretsErrorLogged = false
+  /** Every write to the secret (login, logout, migration) runs through here, one at a time. */
+  private writeQueue: Promise<unknown> = Promise.resolve()
+
+  constructor(options: SdkSessionManagerOptions) {
+    this.secrets = options.secrets
+    this.legacyPath = options.legacyCredentialsPath === undefined ? LEGACY_CREDENTIALS_PATH : options.legacyCredentialsPath
+    this.log = options.log || (() => {})
+    this.login = options.login || { createLogin, pollLogin }
+    this.createClient =
+      options.createClient ||
+      ((creds) => {
+        const opts: any = { accessToken: creds.accessToken, fetchImpl: keepAliveFetch }
+        if (typeof creds.selectedTeamId === 'number') opts.teamId = creds.selectedTeamId
+        return new GrokBotClient(opts)
+      })
   }
 
-  private async readStoredCredentials(): Promise<SdkCredentials | null> {
-    if (this.secretStore) {
-      const raw = await this.secretStore.get(SDK_SECRET_KEY).catch(() => null)
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw) as SdkCredentials
-          if (parsed && typeof parsed.accessToken === 'string' && parsed.accessToken.trim()) {
-            return parsed
-          }
-        } catch {
-          // ignore malformed secret
-        }
-      }
-      // One-time automatic migration from legacy plaintext file into Orca's encrypted secrets:own store
-      if (!this.migratedLegacy && this.legacyCredsPath && existsSync(this.legacyCredsPath)) {
-        this.migratedLegacy = true
-        try {
-          const legacy = JSON.parse(await readFile(this.legacyCredsPath, 'utf8')) as SdkCredentials
-          if (legacy && typeof legacy.accessToken === 'string' && legacy.accessToken.trim()) {
-            const migrated: SdkCredentials = {
-              accessToken: legacy.accessToken.trim(),
-              ...(typeof legacy.refreshToken === 'string' && legacy.refreshToken ? { refreshToken: legacy.refreshToken } : {}),
-              ...(typeof legacy.selectedTeamId === 'number' ? { selectedTeamId: legacy.selectedTeamId } : {}),
-            }
-            await this.secretStore.set(SDK_SECRET_KEY, JSON.stringify(migrated))
-            await unlink(this.legacyCredsPath).catch(() => {})
-            return migrated
-          }
-        } catch {
-          // ignore unreadable legacy file
-        }
-      }
-      return null
-    }
+  private enqueueWrite<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(work, work)
+    this.writeQueue = run.catch(() => {})
+    return run
+  }
 
-    // Fallback when instantiated outside Orca worker (e.g., standalone tests)
-    if (this.cachedCredsRaw) {
-      try {
-        return JSON.parse(this.cachedCredsRaw) as SdkCredentials
-      } catch {
-        return null
+  /** A failed read is reported as such, never as "no credentials": that would let a legacy import overwrite a stored account. Only an API `null` means absent. */
+  private async readSecret(): Promise<SecretRead> {
+    try {
+      const value = await this.secrets.get(SDK_CREDENTIALS_SECRET_KEY)
+      return { ok: true, value: value === null || value === undefined ? null : String(value) }
+    } catch (err: any) {
+      if (!this.secretsErrorLogged) {
+        this.secretsErrorLogged = true
+        this.log(`sdk: Orca secrets unavailable (${err?.code || err?.message || err}); the SDK engine stays off`)
       }
+      return { ok: false }
     }
-    return null
+  }
+
+  /**
+   * One-time handling of a plaintext credentials file left by a release before
+   * 0.6.1. With no stored secret it is imported (written, read back and
+   * compared, then deleted). With a stored secret for the same token it is a
+   * leftover of an interrupted import and is deleted; for a different token it
+   * is left alone and logged. If the secret store refuses, the file stays as is
+   * and is never used. Runs once per process (shared by concurrent callers).
+   */
+  private reconcileLegacyFile(stored: string | null): Promise<void> {
+    if (this.legacyDone || !this.legacyPath) return Promise.resolve()
+    if (!this.legacyWork) {
+      this.legacyWork = this.reconcileLegacyFileOnce(stored).finally(() => {
+        this.legacyWork = null
+      })
+    }
+    return this.legacyWork
+  }
+
+  private async reconcileLegacyFileOnce(stored: string | null): Promise<void> {
+    const legacyPath = this.legacyPath!
+    if (!existsSync(legacyPath)) {
+      this.legacyDone = true
+      return
+    }
+    let fileCreds: SdkCredentials | null
+    try {
+      fileCreds = parseSdkCredentials(await readFile(legacyPath, 'utf8'))
+    } catch {
+      fileCreds = null
+    }
+    if (!fileCreds) {
+      this.legacyDone = true
+      this.log(`sdk: ignored unreadable legacy credentials file ${legacyPath}`)
+      return
+    }
+    const serialized = JSON.stringify(fileCreds)
+    const sameAsStored = (raw: string | null) => {
+      const storedCreds = raw === null ? null : parseSdkCredentials(raw)
+      return Boolean(storedCreds) && JSON.stringify(storedCreds) === serialized
+    }
+    if (stored !== null) {
+      if (sameAsStored(stored)) {
+        await this.removeLegacyFile('the same credentials are already in Orca secrets')
+      } else {
+        this.log(`sdk: legacy credentials file ${legacyPath} differs from what Orca secrets hold; left untouched and not used`)
+      }
+      this.legacyDone = true
+      return
+    }
+    // The write runs in the same queue as logins and logouts, and re-reads the
+    // key first: a login that landed since the read above wins over the file.
+    const outcome = await this.enqueueWrite(async (): Promise<'written' | 'login-won' | 'refused' | 'read-failed'> => {
+      const now = await this.readSecret()
+      if (!now.ok) return 'read-failed'
+      if (now.value !== null) return 'login-won'
+      try {
+        await this.secrets.set(SDK_CREDENTIALS_SECRET_KEY, serialized)
+        return 'written'
+      } catch (err: any) {
+        this.log(`sdk: legacy credentials file not migrated (${err?.code || err?.message || err}); it was left untouched and is not used`)
+        return 'refused'
+      }
+    })
+    if (outcome === 'refused' || outcome === 'read-failed') return // not marked done: may clear up later
+    if (outcome === 'login-won') {
+      const now = await this.readSecret()
+      if (now.ok && sameAsStored(now.value)) await this.removeLegacyFile('the same credentials are already in Orca secrets')
+      else this.log(`sdk: a login completed while the legacy file was being checked; ${legacyPath} left untouched and not used`)
+      this.legacyDone = true
+      return
+    }
+    const check = await this.readSecret()
+    if (!check.ok || check.value !== serialized) {
+      this.log('sdk: credentials written to Orca secrets but the read-back did not match; the plaintext file was kept')
+      this.legacyDone = true
+      return
+    }
+    this.generation++
+    await this.removeLegacyFile('migrated into Orca secrets')
+    this.legacyDone = true
+  }
+
+  private async removeLegacyFile(why: string): Promise<void> {
+    try {
+      await unlink(this.legacyPath!)
+      this.log(`sdk: removed the plaintext credentials file (${why})`)
+    } catch (err: any) {
+      this.log(`sdk: ${why}, but the plaintext file could not be removed (${err?.code || err?.message}); delete ${this.legacyPath} by hand`)
+    }
   }
 
   async getClient(): Promise<SdkClientLike | null> {
-    const creds = await this.readStoredCredentials()
-    if (!creds || !creds.accessToken?.trim()) {
-      this.cachedClient = null
-      this.cachedCredsRaw = null
+    const now = Date.now()
+    if (this.cached && now - this.cachedAt < SECRET_CACHE_MS) return this.cached.client
+    const startGeneration = this.generation
+    const first = await this.readSecret()
+    if (!first.ok) {
+      this.cached = null
       return null
     }
-    const serialized = JSON.stringify(creds)
-    if (this.cachedClient && this.cachedCredsRaw === serialized) {
-      return this.cachedClient
+    let raw = first.value
+    if (this.legacyPath && !this.legacyDone) {
+      await this.reconcileLegacyFile(raw)
+      if (raw === null) {
+        const again = await this.readSecret()
+        raw = again.ok ? again.value : null
+      }
     }
-    const opts: any = { accessToken: creds.accessToken.trim() }
-    if (typeof creds.selectedTeamId === 'number') opts.teamId = creds.selectedTeamId
-    this.cachedClient = new GrokBotClient(opts)
-    this.cachedCredsRaw = serialized
-    return this.cachedClient
+    if (startGeneration !== this.generation && this.cached) {
+      // A login landed meanwhile; what we read is stale. The next call sees the new secret.
+      return this.cached.client
+    }
+    if (!raw) {
+      this.cached = null
+      return null
+    }
+    if (this.cached && this.cached.raw === raw) {
+      this.cachedAt = now
+      return this.cached.client
+    }
+    const creds = parseSdkCredentials(raw)
+    if (!creds) {
+      this.cached = null
+      this.log('sdk: stored credentials are malformed; sign in again')
+      return null
+    }
+    const client = this.createClient(creds)
+    if (startGeneration !== this.generation) return client
+    this.cached = { raw, client }
+    this.cachedAt = now
+    return client
   }
 
   invalidate(): void {
-    this.cachedClient = null
-    this.cachedCredsRaw = null
+    this.cached = null
+    this.cachedAt = 0
+    this.legacyDone = false
   }
 
   async saveCredentials(creds: SdkCredentials): Promise<void> {
-    const serialized = JSON.stringify(creds)
-    if (this.secretStore) {
-      await this.secretStore.set(SDK_SECRET_KEY, serialized)
-      // Remove any legacy plaintext file if still present
-      if (this.legacyCredsPath && existsSync(this.legacyCredsPath)) {
-        await unlink(this.legacyCredsPath).catch(() => {})
-      }
-    } else {
-      this.cachedCredsRaw = serialized
+    const clean = parseSdkCredentials(creds)
+    if (!clean) throw Object.assign(new Error('CREDENTIALS_INVALID'), { code: 'CREDENTIALS_INVALID' })
+    const serialized = JSON.stringify(clean)
+    try {
+      await this.enqueueWrite(() => this.secrets.set(SDK_CREDENTIALS_SECRET_KEY, serialized))
+    } catch (err: any) {
+      throw Object.assign(new Error(`SECRETS_UNAVAILABLE: ${err?.message || err}`), { code: 'SECRETS_UNAVAILABLE' })
     }
+    this.generation++
     this.invalidate()
-    if (!this.secretStore) this.cachedCredsRaw = serialized
+    this.cached = { raw: serialized, client: this.createClient(clean) }
+    this.cachedAt = Date.now()
   }
 
   async clearCredentials(): Promise<void> {
-    if (this.secretStore?.delete) {
-      await this.secretStore.delete(SDK_SECRET_KEY).catch(() => {})
-    }
+    await this.enqueueWrite(() => this.secrets.delete(SDK_CREDENTIALS_SECRET_KEY))
+    this.generation++
     this.invalidate()
   }
 
   startBrowserLogin(onComplete: (ok: boolean, error?: string) => void): { loginUrl: string } {
-    const flow = createLogin()
+    const flow = this.login.createLogin()
     void (async () => {
       try {
-        const result = await pollLogin(flow, { maxAttempts: 120 })
+        const result = await this.login.pollLogin(flow, { maxAttempts: 120 })
         await this.saveCredentials({
           accessToken: result.accessToken,
           refreshToken: result.refreshToken,
@@ -313,117 +456,5 @@ export class SdkSessionManager {
       }
     })()
     return { loginUrl: flow.loginUrl }
-  }
-}
-
-const ALLOWED_PROXY_METHODS = new Set([
-  'listBots',
-  'listAgentStatuses',
-  'listTranscript',
-  'sendMessage',
-  'listFiles',
-  'listSkills',
-])
-
-export interface LocalSdkProxyHandle {
-  port: number
-  token: string
-  close(): Promise<void>
-}
-
-/**
- * Starts a loopback-only authenticated HTTP RPC bridge so the standalone MCP server
- * can invoke SDK methods through the Orca worker without ever writing OAuth tokens to disk.
- */
-export async function startLocalSdkProxy(
-  sdkManager: { getClient(): Promise<SdkClientLike | null> },
-  proxyInfoPath: string = SDK_PROXY_INFO_PATH
-): Promise<LocalSdkProxyHandle> {
-  const sessionToken = randomBytes(32).toString('hex')
-  const expectedAuth = Buffer.from(`Bearer ${sessionToken}`, 'utf8')
-
-  const server: Server = createServer(async (req, res) => {
-    try {
-      if (req.method !== 'POST' || req.url !== '/rpc') {
-        res.writeHead(404, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ ok: false, error: 'NOT_FOUND' }))
-        return
-      }
-      const authHeader = Buffer.from(String(req.headers.authorization || ''), 'utf8')
-      if (authHeader.length !== expectedAuth.length || !timingSafeEqual(authHeader, expectedAuth)) {
-        res.writeHead(401, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }))
-        return
-      }
-
-      const chunks: Buffer[] = []
-      let total = 0
-      for await (const chunk of req) {
-        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-        total += b.length
-        if (total > 512 * 1024) {
-          res.writeHead(413, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ ok: false, error: 'PAYLOAD_TOO_LARGE' }))
-          return
-        }
-        chunks.push(b)
-      }
-
-      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
-      const method = String(payload?.method || '')
-      if (!ALLOWED_PROXY_METHODS.has(method)) {
-        res.writeHead(400, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ ok: false, error: 'METHOD_NOT_ALLOWED' }))
-        return
-      }
-
-      const client = (await sdkManager.getClient()) as any
-      if (!client || typeof client[method] !== 'function') {
-        res.writeHead(503, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ ok: false, error: 'SDK_NOT_LOGGED_IN' }))
-        return
-      }
-
-      const args = Array.isArray(payload.args) ? payload.args : []
-      const result = await client[method](...args)
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, result }))
-    } catch (err: any) {
-      res.writeHead(500, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: false, error: String(err?.message || err || 'RPC_FAILED') }))
-    }
-  })
-
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
-  server.unref()
-
-  const addr = server.address()
-  const port = typeof addr === 'object' && addr ? addr.port : 0
-
-  if (proxyInfoPath) {
-    await mkdir(dirname(proxyInfoPath), { recursive: true, mode: 0o700 })
-    await writeFile(
-      proxyInfoPath,
-      JSON.stringify({ port, token: sessionToken, pid: process.pid }) + '\n',
-      { mode: 0o600 }
-    )
-    await chmod(proxyInfoPath, 0o600).catch(() => {})
-  }
-
-  return {
-    port,
-    token: sessionToken,
-    async close() {
-      if (proxyInfoPath) {
-        await rm(proxyInfoPath, { force: true }).catch(() => {})
-      }
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-    },
   }
 }

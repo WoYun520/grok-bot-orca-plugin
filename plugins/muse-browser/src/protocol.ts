@@ -69,6 +69,10 @@ export interface MuseSyncResult {
   messages: MuseMessage[]
   isGenerating: boolean
   transcriptStale: boolean
+  /** Opaque change token; pass it back as input.token to get `unchanged: true` cheaply. */
+  token?: string | null
+  /** True when nothing changed since the token the panel sent (sessions/messages omitted). */
+  unchanged?: boolean
 }
 
 export interface MuseSendResult {
@@ -112,7 +116,7 @@ declare module 'orca' {
       output: MuseHistoryResult
     }
     'muse.sync': {
-      input?: { sessionId?: string | null; isPrimary?: boolean }
+      input?: { sessionId?: string | null; isPrimary?: boolean; token?: string | null }
       output: MuseSyncResult
     }
     'muse.send': {
@@ -182,7 +186,8 @@ declare module 'orca' {
     }
     'muse.openMediaSystem': {
       input: { cacheKey: string; saveToDownloads?: boolean; label?: string }
-      output: { ok: boolean; savedPath?: string }
+      /** `revealed`: the type is not on the open whitelist, so the file was shown in Finder instead; `reason` says why or why it was refused. */
+      output: { ok: boolean; savedPath?: string; revealed?: boolean; reason?: string }
     }
     'muse.openWorkbench': {
       input?: { sessionId?: string | null }

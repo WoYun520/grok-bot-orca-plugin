@@ -427,7 +427,7 @@ async function handleMuseRequest(req) {
       const outDir = join(homedir(), 'Downloads', isVideo ? '视频' : 'Muse')
       await mkdir(outDir, { recursive: true })
       const destPath = join(outDir, fname)
-      const res = await museBridge.readSandboxFile({ sandboxPath, destPath })
+      const res = await museBridge.readSandboxFile({ sandboxPath, destPath, baseDir: outDir })
       if (!res.ok) throw new Error(res.error || '拉取 Muse 文件失败')
 
       const hash = hashId(`sb::${sandboxPath}`)

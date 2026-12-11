@@ -1,95 +1,98 @@
-import { existsSync } from 'node:fs'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { basename, extname, join, resolve, sep } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { basename, extname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
 import { createMuseBridge } from './muse-bridge.mjs'
+import { resolveDownloadDir } from './paths.mjs'
+import { resolveSafeSavePath, sanitizeFileName } from './safe-path.mjs'
 
-const SERVER_INFO = { name: 'muse-browser', version: '0.7.0' }
+const SERVER_INFO = { name: 'muse-browser', version: '0.7.1' }
 const PROTOCOL_VERSION = '2024-11-05'
-const SAFE_MUSE_DOWNLOAD_DIR = join(homedir(), 'Downloads', 'Muse')
+const VERBOSE_DEFAULT = process.env.MUSE_MCP_VERBOSE === '1'
+const DEFAULT_MAX_CHARS = Number(process.env.MUSE_MAX_TEXT_CHARS || 4000)
 
-export async function resolveSafeMuseDownloadPath(sandboxPath, requestedName, baseDir = SAFE_MUSE_DOWNLOAD_DIR) {
-  const rootDir = resolve(baseDir)
-  await mkdir(rootDir, { recursive: true })
-  const realRoot = await realpath(rootDir)
-
-  const fallbackName = basename(String(sandboxPath || '').replace(/^sandbox:\/\//i, '')) || 'muse-file'
-  const rawName = requestedName ? String(requestedName).trim() : fallbackName
-  if (!rawName || rawName === '.' || rawName === '..' || rawName.includes('/') || rawName.includes('\\') || rawName.includes('\0')) {
-    throw new Error('文件名无效：仅允许保存在 ~/Downloads/Muse 下的安全文件名，禁止包含路径分隔符或 ..')
-  }
-  const cleanName = rawName.replace(/^\.+/, '').replace(/[<>:"|?*\u0000-\u001f]/g, '_').trim()
-  if (!cleanName || cleanName === '.' || cleanName === '..') {
-    throw new Error('文件名无效：仅允许保存在 ~/Downloads/Muse 下的安全文件名')
-  }
-  const destPath = resolve(realRoot, cleanName)
-  if (!destPath.startsWith(realRoot + sep)) {
-    throw new Error('拒绝写入：目标路径超出 ~/Downloads/Muse 允许目录')
-  }
-  return { destPath, fileName: cleanName }
+function clip(text, maxChars) {
+  const s = String(text ?? '')
+  if (!maxChars || s.length <= maxChars) return s
+  return `${s.slice(0, maxChars)}…[+${s.length - maxChars} chars]`
 }
 
-async function mirrorMirasimMuseState(patchFn) {
-  try {
-    const stateFile = join(homedir(), '.mirasim', 'space-apps', 'state.json')
-    if (!existsSync(stateFile)) return
-    const raw = JSON.parse(await readFile(stateFile, 'utf8'))
-    const ws = raw?.apps?.['muse-browser']?.workspace
-    if (!ws || !existsSync(ws)) return
-    const outDir = join(ws, 'app-data', 'muse-browser')
-    const outPath = join(outDir, 'state.json')
-    await mkdir(outDir, { recursive: true })
-    let cur = {}
-    if (existsSync(outPath)) {
-      try { cur = JSON.parse(await readFile(outPath, 'utf8')) || {} } catch {}
-    }
-    const next = { ...cur, ...patchFn(cur), updatedAt: Date.now() }
-    await writeFile(outPath, JSON.stringify(next, null, 2) + '\n', 'utf8')
-  } catch {
-    // Best-effort sync to Mirasim space app; never breaks MCP calls
-  }
+// Compact by default: single-line JSON, defaults omitted. verbose:true gives
+// the full pretty v0.6 shape.
+function textResult(obj, verbose, isError = false) {
+  return { content: [{ type: 'text', text: verbose ? JSON.stringify(obj, null, 2) : JSON.stringify(obj) }], isError }
 }
+
+function compactSession(s, snippetChars) {
+  const o = { id: s.sessionId, title: s.title }
+  if (s.isPrimary) o.main = true
+  if (s.pinned) o.pinned = true
+  if (s.status && s.status !== 'completed') o.status = s.status
+  if (s.unreadCount) o.unread = s.unreadCount
+  if (s.updatedAt) o.updatedAt = s.updatedAt
+  if (snippetChars > 0 && s.snippet) o.snippet = clip(s.snippet, snippetChars)
+  if (s.canSendMessages === false) o.readOnly = true
+  return o
+}
+
+function compactMessage(m, maxChars) {
+  const o = { id: m.id, role: m.role === 'user' ? 'user' : 'assistant', text: clip(m.content, maxChars) }
+  if (m.isStreaming) o.streaming = true
+  if (Array.isArray(m.media) && m.media.length) o.media = m.media.map((x) => ({ kind: x.kind, label: x.label, path: x.path, size: x.size }))
+  if (Array.isArray(m.files) && m.files.length) o.files = m.files.map((f) => f.path || f.name)
+  if (m.imagesCount) o.images = m.imagesCount
+  return o
+}
+
+const VERBOSE_PROP = { type: 'boolean', description: '完整字段、带缩进。' }
+const MAXCHARS_PROP = { type: 'number', description: `每条文本截到 N 字（默认 ${DEFAULT_MAX_CHARS}）。` }
 
 export const TOOLS = [
   {
     name: 'muse_status',
-    description: '检查本机 Google Chrome 中已登录的 Muse (muse.ai) 网页会话连接状态（不触碰本地 Muse.app）。',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description: '检查浏览器版 Muse (muse.ai) 是否已连接。',
+    inputSchema: { type: 'object', properties: { verbose: VERBOSE_PROP }, additionalProperties: false },
   },
   {
     name: 'muse_list_chats',
-    description: '列出浏览器中 Muse 的全部对话（Main chat 与各个侧边线程），包含 sessionId、标题、状态、摘要与更新时间。',
+    description: '列出 Muse 对话（id、标题、更新时间）。',
     inputSchema: {
       type: 'object',
       properties: {
-        limit: { type: 'number', description: '返回最多多少条对话，默认 20' },
+        limit: { type: 'number', description: '默认 20' },
+        snippetChars: { type: 'number', description: '附带摘要字数，默认 0' },
+        verbose: VERBOSE_PROP,
       },
       additionalProperties: false,
     },
   },
   {
     name: 'muse_read_chat',
-    description: '读取浏览器版 Muse 某个对话的最近聊天记录。留空 sessionId 默认读取 Main chat。',
+    description: '读某个对话的最近消息（oldest first）；不填 sessionId 读 Main chat；afterId 只取之后的新消息。',
     inputSchema: {
       type: 'object',
       properties: {
-        sessionId: { type: 'string', description: '目标对话的 sessionId（可从 muse_list_chats 获取）；不填则读 Main chat' },
-        isPrimary: { type: 'boolean', description: '是否读取 Main chat，默认按 sessionId 判断' },
-        limit: { type: 'number', description: '返回最近多少条消息，默认 20' },
+        sessionId: { type: 'string', description: '对话 id；不填则 Main chat' },
+        isPrimary: { type: 'boolean', description: '读 Main chat' },
+        limit: { type: 'number', description: '默认 20，上限 60' },
+        afterId: { type: 'string', description: '只取此消息 id 之后的' },
+        maxChars: MAXCHARS_PROP,
+        verbose: VERBOSE_PROP,
       },
       additionalProperties: false,
     },
   },
   {
     name: 'muse_ask',
-    description: '向浏览器版 Muse 发送消息并等待完整回复（复用 Chrome 已登录账号，不触碰本地 Muse.app）。可指定已有 sessionId，或设 newChat=true 新开对话。',
+    description: '给 Muse 发消息并等完整回复；sessionId 继续线程，newChat 新开。',
     inputSchema: {
       type: 'object',
       properties: {
-        message: { type: 'string', description: '要发送给 Muse 的消息内容' },
-        sessionId: { type: 'string', description: '可选：继续某个已有线程的 sessionId；不填且 newChat 为 false 时发给 Main chat' },
-        newChat: { type: 'boolean', description: '可选：设为 true 时在 Muse 中新开一个独立线程再发送' },
+        message: { type: 'string', description: '要发送的内容' },
+        sessionId: { type: 'string', description: '继续的线程 id；不填发给 Main chat' },
+        newChat: { type: 'boolean', description: '新开线程' },
+        maxChars: MAXCHARS_PROP,
+        verbose: VERBOSE_PROP,
       },
       required: ['message'],
       additionalProperties: false,
@@ -97,12 +100,17 @@ export const TOOLS = [
   },
   {
     name: 'muse_read_file',
-    description: '直接从 Muse 云端工作区同步/读取对话中提到的 sandbox://workspace/... 文件（支持 Markdown、PNG/JPG 图片、MP4 视频等），安全保存到 ~/Downloads/Muse 并返回文本预览。',
+    description: '把 Muse 云端 sandbox://workspace/... 文件同步到本机 <下载目录>/Muse/ 下（小文本直接返回内容）。只能写进这个目录。',
     inputSchema: {
       type: 'object',
       properties: {
-        sandboxPath: { type: 'string', description: 'Muse 对话中的 sandbox://workspace/... 或 workspace/... 路径' },
-        fileName: { type: 'string', description: '可选：保存的文件名（仅限纯文件名，固定存入 ~/Downloads/Muse 目录，禁止路径穿越）' },
+        sandboxPath: { type: 'string', description: 'sandbox://workspace/... 或 workspace/... 路径' },
+        savePath: {
+          type: 'string',
+          description: '保存位置，只接受 <下载目录>/Muse/ 内的文件名或相对子路径（如 "report.md"、"sub/a.png"）；默认 <下载目录>/Muse/<文件名>。含 ".." 的路径、目录外的绝对路径、符号链接一律拒绝。',
+        },
+        maxChars: MAXCHARS_PROP,
+        verbose: VERBOSE_PROP,
       },
       required: ['sandboxPath'],
       additionalProperties: false,
@@ -111,31 +119,36 @@ export const TOOLS = [
 ]
 
 export function createMcpHandler(bridge = createMuseBridge(), opts = {}) {
-  const mirror = opts.disableMirasimMirror ? async () => {} : mirrorMirasimMuseState
   return async function handleToolCall(name, args = {}) {
+    const verbose = args.verbose === true || VERBOSE_DEFAULT
+    const maxChars = Math.max(0, Number(args.maxChars) || DEFAULT_MAX_CHARS)
+
     if (name === 'muse_status') {
       const st = await bridge.checkStatus()
-      await mirror(() => ({ connected: st.connected, activeEngine: st.activeEngine || 'none', statusError: st.error || null }))
-      return { content: [{ type: 'text', text: JSON.stringify(st, null, 2) }], isError: !st.connected }
+      const info = bridge.engineInfo ? await bridge.engineInfo() : null
+      if (verbose) return textResult(info ? { ...st, silentEngine: info } : st, true, !st.connected)
+      const o = { connected: st.connected, engine: st.activeEngine || 'none' }
+      if (st.error) o.error = st.error
+      if (st.needsLogin) o.needsLogin = true
+      // Only worth a field when the user asked for the shell: says which binary
+      // actually runs and whether the plugin fell back to the standard browser.
+      if (info?.preferShell) {
+        o.silentEngine = info.engine === 'shell' ? 'headless-shell' : 'chrome'
+        if (info.fallbackReason) o.shellFallback = info.fallbackReason
+      }
+      return textResult(o, false, !st.connected)
     }
 
     if (name === 'muse_list_chats') {
-      const limit = Math.min(Math.max(Number(args.limit) || 30, 1), 100)
+      const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 100)
+      const snippetChars = Math.max(0, Math.min(400, Number(args.snippetChars) || 0))
       const res = await bridge.listSessions()
       if (!res.connected) {
-        await mirror(() => ({ connected: false, statusError: res.error || 'Muse 未连接' }))
         return { content: [{ type: 'text', text: res.error || 'Muse 未连接' }], isError: true }
       }
       const sliced = res.sessions.slice(0, limit)
-      await mirror(() => ({
-        connected: true,
-        activeEngine: res.activeEngine || 'chrome',
-        statusError: null,
-        sessions: sliced,
-      }))
-      return {
-        content: [{ type: 'text', text: JSON.stringify({ count: res.sessions.length, sessions: sliced }, null, 2) }],
-      }
+      if (verbose) return textResult({ count: res.sessions.length, sessions: sliced }, true)
+      return textResult({ count: res.sessions.length, chats: sliced.map((s) => compactSession(s, snippetChars)) }, false)
     }
 
     if (name === 'muse_read_chat') {
@@ -147,16 +160,12 @@ export function createMcpHandler(bridge = createMuseBridge(), opts = {}) {
         const primary = list.sessions.find((s) => s.isPrimary)
         sessionId = primary?.sessionId || 'primary'
       }
-      const res = await bridge.readHistory({ sessionId, isPrimary })
+      const res = await bridge.readHistory({ sessionId, isPrimary, limit, afterId: args.afterId ? String(args.afterId) : '' })
       const msgs = res.messages.slice(-limit)
-      await mirror((cur) => ({
-        connected: true,
-        activeSessionId: res.sessionId,
-        messagesBySession: { ...(cur.messagesBySession || {}), [res.sessionId]: msgs },
-      }))
-      return {
-        content: [{ type: 'text', text: JSON.stringify({ sessionId: res.sessionId, isPrimary: res.isPrimary, messages: msgs }, null, 2) }],
-      }
+      if (verbose) return textResult({ sessionId: res.sessionId, isPrimary: res.isPrimary, messages: msgs }, true)
+      const out = { sessionId: res.sessionId, messages: msgs.map((m) => compactMessage(m, maxChars)) }
+      if (msgs.length) out.lastId = msgs[msgs.length - 1].id
+      return textResult(out, false)
     }
 
     if (name === 'muse_ask') {
@@ -170,65 +179,37 @@ export function createMcpHandler(bridge = createMuseBridge(), opts = {}) {
         const primary = list.sessions.find((s) => s.isPrimary)
         if (primary) sessionId = primary.sessionId
       }
-      const res = await bridge.sendMessage({ sessionId, isPrimary, newChat, text })
+      const res = await bridge.sendMessage({ sessionId, isPrimary, newChat, text, includeMessages: false })
       if (!res.ok) {
         return { content: [{ type: 'text', text: res.error || '发送失败' }], isError: true }
       }
-      await mirror((cur) => {
-        const sid = res.sessionId || sessionId || 'primary'
-        const nextMsgs = Array.isArray(res.messages) && res.messages.length
-          ? res.messages.slice(-25)
-          : [
-              ...((cur.messagesBySession && cur.messagesBySession[sid]) || []),
-              { id: 'u-' + Date.now(), role: 'user', content: text, createdAt: new Date().toISOString() },
-              { id: 'a-' + Date.now(), role: 'assistant', content: res.reply || '', createdAt: new Date().toISOString() },
-            ]
-        return {
-          connected: true,
-          activeSessionId: sid,
-          lastReply: res.reply || '',
-          messagesBySession: { ...(cur.messagesBySession || {}), [sid]: nextMsgs },
-        }
-      })
-      return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify({ sessionId: res.sessionId, reply: res.reply }, null, 2),
-        }],
-      }
+      if (verbose) return textResult({ sessionId: res.sessionId, reply: res.reply }, true)
+      return textResult({ sessionId: res.sessionId, reply: clip(res.reply, maxChars) }, false)
     }
 
     if (name === 'muse_read_file') {
       const sandboxPath = String(args.sandboxPath || '').trim()
       if (!sandboxPath) return { content: [{ type: 'text', text: 'sandboxPath 不能为空' }], isError: true }
-      if (args.savePath !== undefined) {
-        return { content: [{ type: 'text', text: '出于安全限制，不再允许指定任意 savePath；请改用纯文件名 fileName（固定保存到 ~/Downloads/Muse）' }], isError: true }
-      }
-      let safeTarget
+      const fname = sanitizeFileName(basename(sandboxPath.replace(/^sandbox:\/\//i, '')))
+      const saveDir = opts.saveDir || join(resolveDownloadDir(), 'Muse')
+      let destPath
       try {
-        safeTarget = await resolveSafeMuseDownloadPath(sandboxPath, args.fileName, opts.downloadDir || SAFE_MUSE_DOWNLOAD_DIR)
+        destPath = await resolveSafeSavePath({ baseDir: saveDir, requested: args.savePath, defaultName: fname })
       } catch (err) {
-        return { content: [{ type: 'text', text: String(err?.message || err || '无效文件名') }], isError: true }
+        return { content: [{ type: 'text', text: `savePath 不可用（${err?.code || 'INVALID'}）：${err?.message || err}。只能保存到 ${saveDir} 目录内。` }], isError: true }
       }
-      const { destPath, fileName: fname } = safeTarget
-      const res = await bridge.readSandboxFile({ sandboxPath, destPath })
+      const ext = extname(fname).toLowerCase()
+      const previewable = ['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.csv'].includes(ext)
+      const res = await bridge.readSandboxFile({ sandboxPath, destPath, baseDir: saveDir, wantText: previewable })
       if (!res.ok) {
         return { content: [{ type: 'text', text: res.error || '同步文件失败' }], isError: true }
       }
-      const ext = extname(fname).toLowerCase()
-      let textPreview
-      if (['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.csv'].includes(ext) && res.size <= 64 * 1024) {
-        textPreview = await readFile(destPath, 'utf8').catch(() => undefined)
-      }
-      await mirror(() => ({
-        lastFile: { name: fname, sandboxPath, savedPath: destPath, size: res.size, text: textPreview || null, syncedAt: Date.now() },
-      }))
-      return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify({ ok: true, savedPath: destPath, size: res.size, text: textPreview }, null, 2),
-        }],
-      }
+      // Preview straight from the downloaded bytes (never re-read from the path).
+      const textPreview = previewable && typeof res.text === 'string' ? res.text : undefined
+      if (verbose) return textResult({ ok: true, savedPath: destPath, size: res.size, text: textPreview }, true)
+      const o = { ok: true, savedPath: destPath, size: res.size }
+      if (textPreview !== undefined) o.text = clip(textPreview, maxChars)
+      return textResult(o, false)
     }
 
     return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true }
@@ -294,9 +275,38 @@ export function startStdioServer(bridge = createMuseBridge()) {
       })
     }
   })
+
+  // Client gone: leave at once, and let a detached sleeper close the browser
+  // after the idle window if nobody else picks it up.
+  const leave = () => {
+    try {
+      bridge.scheduleReaperOnExit?.()
+    } catch {}
+    process.exit(0)
+  }
+  rl.on('close', leave)
+  process.stdout.on('error', leave)
+  process.on('SIGTERM', leave)
+  process.on('SIGHUP', leave)
+}
+
+// True when this file is the script node was started with (`node mcp-server.mjs`).
+// Compared as resolved real paths: the install folder lives under
+// "Application Support" (a space, which a hand-built file:// string gets
+// wrong), and argv[1] may be relative or reached through a symlink.
+export function isDirectRun(argv1 = process.argv[1], moduleUrl = import.meta.url) {
+  if (!argv1) return false
+  const real = (p) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return p
+    }
+  }
+  return real(resolve(argv1)) === real(fileURLToPath(moduleUrl))
 }
 
 // Allow direct CLI execution for smoke testing
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectRun()) {
   startStdioServer()
 }

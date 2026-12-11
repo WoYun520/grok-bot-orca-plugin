@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Grok Bot</title>
+  <title>Grok Bot (Unofficial)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -890,7 +890,7 @@
         <div class="rail-brand">
           <span class="rail-title">
             <span id="railStatusDot" class="status-dot loading"></span>
-            Grok Bot
+            Grok Bot <span style="font-weight:400;opacity:.6;font-size:.85em;">非官方</span>
           </span>
           <span id="railCount" class="rail-count" style="cursor:pointer;" title="点击查看连接状态或重新授权 SDK">…</span>
         </div>
@@ -1977,17 +1977,93 @@
         }
       }
 
+      // Why Orca did not open the browser, in words the person can act on.
+      function describeOpenFailure(reason) {
+        if (reason === 'cancelled') return 'Orca 的「打开 cursor.com？」确认框被取消了。下面的链接可以复制到浏览器，或用系统浏览器打开。';
+        if (reason === 'consent-unavailable') return 'Orca 窗口不可见，没法弹出「打开 cursor.com？」确认框。下面的链接可以复制到浏览器，或用系统浏览器打开。';
+        if (reason === 'no-shell') return '这个面板没有 openExternal 能力。下面的链接可以复制到浏览器，或用系统浏览器打开。';
+        return '浏览器没有打开（' + (reason || '未知原因') + '）。下面的链接可以复制到浏览器，或用系统浏览器打开。';
+      }
+
+      // A small fixed box with the authorization link, so a login never dies
+      // silently when Orca's consent prompt is missed, cancelled or unavailable.
+      function showLoginLinkBox(url, note) {
+        let box = document.getElementById('sdkLoginLinkBox');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'sdkLoginLinkBox';
+          box.style.cssText = 'position:fixed;left:12px;right:12px;bottom:14px;z-index:9999;background:#1d1e22;color:#e8e8ea;border:1px solid #3a3b40;border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.5;box-shadow:0 6px 24px rgba(0,0,0,.35);';
+          box.innerHTML =
+            '<div id="sdkLoginLinkNote" style="margin-bottom:6px;white-space:pre-wrap;"></div>' +
+            '<input id="sdkLoginLinkInput" readonly style="width:100%;box-sizing:border-box;font:11px/1.4 ui-monospace,Menlo,monospace;background:#111214;color:#cfd0d4;border:1px solid #3a3b40;border-radius:6px;padding:6px 8px;" />' +
+            '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">' +
+            '<button type="button" id="sdkLoginLinkCopy" style="padding:5px 10px;border-radius:6px;border:1px solid #3a3b40;background:#2a2b30;color:#e8e8ea;cursor:pointer;">复制链接</button>' +
+            '<button type="button" id="sdkLoginLinkOpen" style="padding:5px 10px;border-radius:6px;border:1px solid #3a3b40;background:#2a2b30;color:#e8e8ea;cursor:pointer;">用系统浏览器打开</button>' +
+            '<button type="button" id="sdkLoginLinkClose" style="margin-left:auto;padding:5px 10px;border-radius:6px;border:1px solid transparent;background:transparent;color:#9a9ba1;cursor:pointer;">关闭</button>' +
+            '</div>';
+          document.body.appendChild(box);
+          box.querySelector('#sdkLoginLinkClose').addEventListener('click', () => box.remove());
+          box.querySelector('#sdkLoginLinkCopy').addEventListener('click', async () => {
+            const input = box.querySelector('#sdkLoginLinkInput');
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(input.value);
+              else { input.focus(); input.select(); document.execCommand('copy'); }
+              showToast('授权链接已复制，到浏览器里粘贴打开');
+            } catch { input.focus(); input.select(); showToast('请按 Cmd+C 复制选中的链接'); }
+          });
+          box.querySelector('#sdkLoginLinkOpen').addEventListener('click', async () => {
+            const input = box.querySelector('#sdkLoginLinkInput');
+            const r = await orca.plugin.request('sdk.openLoginUrl', { url: input.value }).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+            showToast(r && r.ok ? '已用系统浏览器打开授权页，完成后会自动连上' : '系统浏览器打开失败：' + ((r && r.error) || '未知错误'));
+          });
+        }
+        box.querySelector('#sdkLoginLinkNote').textContent = note;
+        box.querySelector('#sdkLoginLinkInput').value = url;
+      }
+
+      function hideLoginLinkBox() {
+        const box = document.getElementById('sdkLoginLinkBox');
+        if (box) box.remove();
+      }
+
       async function handleSdkLogin() {
         const btn = document.getElementById('sdkLoginBtn');
         if (btn) { btn.disabled = true; btn.textContent = '正在打开浏览器登录…'; }
+        let res = null;
         try {
-          const res = await orca.plugin.request('sdk.loginStart');
-          if (res && res.loginUrl && orca.shell && orca.shell.openExternal) {
-            await orca.shell.openExternal(res.loginUrl);
-            showToast('请在浏览器完成登录，完成后会自动连上');
+          res = await orca.plugin.request('sdk.loginStart');
+        } catch (err) {
+          showToast('发起 SDK 登录失败：' + ((err && err.message) || '无法联系插件'));
+          if (btn) { btn.disabled = false; btn.textContent = '浏览器授权连接 SDK（推荐）'; }
+          return;
+        }
+        if (!res || !res.loginUrl) {
+          showToast('发起 SDK 登录失败：插件没有返回授权链接');
+          if (btn) { btn.disabled = false; btn.textContent = '浏览器授权连接 SDK（推荐）'; }
+          return;
+        }
+        // Orca's consented path first. It asks the person "open cursor.com?" the
+        // first time; the result says whether the browser actually opened.
+        let opened = false;
+        let reason = '';
+        if (orca.shell && orca.shell.openExternal) {
+          try {
+            const r = await orca.shell.openExternal(res.loginUrl);
+            opened = Boolean(r && r.opened);
+            reason = (r && r.reason) || '';
+          } catch (err) {
+            reason = (err && (err.code || err.message)) || 'openExternal failed';
           }
-        } catch {
-          showToast('发起 SDK 登录失败');
+        } else {
+          reason = 'no-shell';
+        }
+        if (opened) {
+          showToast('请在浏览器完成登录，完成后会自动连上');
+          showLoginLinkBox(res.loginUrl, '已请求打开浏览器。如果没有看到授权页，复制下面的链接自己打开，或点「用系统浏览器打开」。');
+        } else {
+          const note = describeOpenFailure(reason);
+          showToast(note.slice(0, 40));
+          showLoginLinkBox(res.loginUrl, note);
           if (btn) { btn.disabled = false; btn.textContent = '浏览器授权连接 SDK（推荐）'; }
         }
       }
@@ -2310,6 +2386,7 @@
 
       orca.plugin.on('sdk.authChanged', (payload) => {
         if (payload && payload.authenticated) {
+          hideLoginLinkBox();
           showToast('Grok Bot SDK 登录成功');
           void bootstrap();
         } else {

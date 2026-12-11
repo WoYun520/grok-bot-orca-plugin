@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "grok-bot-direct",
   "name": "Grok Bot (Unofficial)",
-  "version": "0.6.0",
-  "description": "Unofficial community plugin (not affiliated with Grok, xAI, or Cursor). Dual-engine (grok-bot-sdk direct + GBA fallback) sidebar panel, full-width workbench tab, full cloud history, real-time SSE replies, one-click Orca dispatch, and built-in MCP server.",
+  "version": "0.7.0",
+  "description": "Unofficial community plugin (not affiliated with Grok, xAI, or Cursor). Dual-engine (grok-bot-sdk direct + GBA fallback) sidebar panel, full-width workbench tab, full cloud history, real-time SSE replies, one-click Orca dispatch, and built-in MCP server. Low-overhead & hardened: 0 child processes per SDK call, keep-alive HTTP pool, compact incremental MCP payloads, encrypted secrets:own storage, and mutual-auth HMAC loopback bridge.",
   "author": {
     "name": "WoYun520",
     "url": "https://github.com/WoYun520"
@@ -75,7 +75,7 @@
         "command": "node",
         "args": [
           "-e",
-          "Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{const j=JSON.parse(fs.readFileSync(path.join(h,'.config','orca-grok-bot-sdk','mcp-entry.json'),'utf8'));if(j&&j.path)c.push(j.path)}catch{}const dirs=[path.join(h,'Library','Application Support','orca','plugins'),path.join(h,'.config','orca','plugins'),path.join(h,'.orca','plugins'),process.env.APPDATA?path.join(process.env.APPDATA,'orca','plugins'):''].filter(Boolean);for(const d of dirs){try{for(const n of fs.readdirSync(d)){if(n.endsWith('.grok-bot-direct'))c.push(path.join(d,n,'src','mcp-server.mjs'))}}catch{}}const f=c.find(p=>p&&fs.existsSync(p));if(!f){console.error('grok-bot MCP server not found');process.exit(1)}const m=await import(url.pathToFileURL(f).href);m.startStdioServer()})"
+          "const f=require('fs'),p=require('path'),h=require('os').homedir();const dirs=[p.join(h,'Library','Application Support','orca','plugins'),p.join(h,'.config','orca','plugins'),p.join(h,'.orca','plugins'),process.env.APPDATA?p.join(process.env.APPDATA,'orca','plugins'):''].filter(Boolean);let m=process.env.ORCA_GROK_BOT_MCP;if(!m||!f.existsSync(m)){m='';try{m=JSON.parse(f.readFileSync(p.join(h,'.config','orca-grok-bot-sdk','mcp-entry.json'),'utf8')).path||''}catch{}}if(!m||!f.existsSync(m)){m='';for(const d of dirs){const x=p.join(d,'woyun520.grok-bot-direct','src','mcp-server.mjs');if(f.existsSync(x)){m=x;break}}}if(!m){for(const d of dirs){try{for(const n of f.readdirSync(d))if(n.endsWith('.grok-bot-direct')){const x=p.join(d,n,'src','mcp-server.mjs');if(f.existsSync(x)){m=x;break}}}catch{}if(m)break}}if(!m){console.error('grok-bot MCP server not found');process.exit(1)}import(require('url').pathToFileURL(m).href).then(x=>x.startStdioServer())"
         ]
       }
     ]

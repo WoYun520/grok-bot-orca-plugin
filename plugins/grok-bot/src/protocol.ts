@@ -168,6 +168,11 @@ declare module 'orca' {
     'sdk.loginStart': {
       output: { loginUrl: string }
     }
+    /** Opens a pending authorization link (from sdk.loginStart) with the OS browser when Orca's own prompt did not work. */
+    'sdk.openLoginUrl': {
+      input: { url: string }
+      output: { ok: boolean; error?: string }
+    }
     'orca.openWorkbench': {
       input?: { botId?: string }
       output: { ok: boolean }

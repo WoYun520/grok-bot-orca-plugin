@@ -1,9 +1,18 @@
 import { mkdir, writeFile } from 'node:fs/promises'
+import { writeFileAtomically } from './safe-path.mjs'
 import { basename, dirname } from 'node:path'
 import { createChromeOpenCliBrowser } from './chrome-opencli-browser.mjs'
 import { createHeadlessBrowser } from './headless-browser.mjs'
+import { PAGE_DOM_SOURCE } from './page-dom.mjs'
 
-const MUSE_ORIGIN = 'https://muse.ai'
+const MUSE_ORIGIN = process.env.MUSE_ORIGIN || 'https://muse.ai'
+const MUSE_ORIGIN_EXACT = (() => {
+  try {
+    return new URL(MUSE_ORIGIN).origin
+  } catch {
+    return MUSE_ORIGIN
+  }
+})()
 
 export function cleanMuseText(raw) {
   if (!raw) return ''
@@ -44,7 +53,7 @@ function extractMessageMedia(m, msgId, domMediaEntry) {
       vidIdx += 1
       if (b) entry.blobUrl = b
       if (p) entry.posterBlobUrl = p
-    } else if (item.kind === 'image') {
+    } else {
       const b = domImgs[imgIdx] || domImgs[0]
       imgIdx += 1
       if (b) entry.blobUrl = b
@@ -171,13 +180,126 @@ function formatSessions(rawSessions) {
   return list
 }
 
+// In-page helper library. Everything that only needs the page's own data
+// (IndexedDB cache, DOM) runs here in one evaluate; the wire carries only the
+// slice the caller asked for. Strings only: no backticks or ${} inside.
+// The DOM lookups (composer, send / stop buttons) come from page-dom.mjs and
+// know both the English and the Chinese muse.ai UI.
+const PAGE_LIB = `
+${PAGE_DOM_SOURCE}
+const H = {
+  openDb: () => new Promise((resolve, reject) => {
+    const req = indexedDB.open("hatch-chat-cache");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }),
+  getAll: (db, name) => new Promise((resolve) => {
+    if (!db.objectStoreNames.contains(name)) return resolve([]);
+    const tx = db.transaction(name, "readonly");
+    const q = tx.objectStore(name).getAll();
+    q.onsuccess = () => resolve(q.result || []);
+    q.onerror = () => resolve([]);
+  }),
+  composer: () => findComposer(document),
+  isLoggedIn: () => isLoggedInDom(document),
+  hasStop: () => hasStopDom(document),
+  async load(targetId, wantPrimary, needSessions, needTranscript) {
+    let sessions = null, transcript = null, listCachedAt = 0;
+    try {
+      const db = await H.openDb();
+      if (needSessions || targetId || wantPrimary) {
+        const lists = await H.getAll(db, "side-chat-lists");
+        if (lists.length) {
+          lists.sort((a, b) => (b.cachedAtMs || 0) - (a.cachedAtMs || 0));
+          listCachedAt = Number(lists[0].cachedAtMs || 0);
+          sessions = lists[0].sessions || [];
+        }
+      }
+      if (needTranscript) {
+        if (wantPrimary) {
+          const mains = await H.getAll(db, "main-transcripts");
+          mains.sort((a, b) => (b.cachedAtMs || 0) - (a.cachedAtMs || 0));
+          transcript = mains[0] || null;
+        } else if (targetId) {
+          const sides = await H.getAll(db, "side-transcripts");
+          transcript = sides.find((r) => r.sessionId === targetId) || null;
+        }
+      }
+      db.close();
+    } catch (e) {}
+    return { sessions, transcript, listCachedAt };
+  },
+  // Keep only what the plugin renders: text, role, timing, media descriptors.
+  strip(m) {
+    if (!m || typeof m !== 'object') return null;
+    const o = { id: m.id || m.messageId || '', role: m.role, content: m.content || m.text || '', createdAt: m.createdAt || null };
+    if (m.isTextStreaming) o.isTextStreaming = true;
+    if (m.generationStatus) o.generationStatus = m.generationStatus;
+    if (Array.isArray(m.presentations) && m.presentations.length) {
+      o.presentations = m.presentations.map((p) => ({
+        displayText: p && p.displayText,
+        data: p && p.data ? {
+          videos: Array.isArray(p.data.videos) ? p.data.videos.map((v) => v && ({ label: v.label, mime: v.mime, byteLen: v.byteLen, path: v.path, missing: v.missing })) : undefined,
+          images: Array.isArray(p.data.images) ? p.data.images.map((v) => v && ({ label: v.label, mime: v.mime, byteLen: v.byteLen, path: v.path, missing: v.missing })) : undefined,
+        } : undefined,
+      }));
+    }
+    if (Array.isArray(m.files) && m.files.length) {
+      o.files = m.files.map((f) => f && typeof f === 'object' ? ({ mimeType: f.mimeType, media: f.media ? { mime_type: f.media.mime_type, kind: f.media.kind } : undefined, category: f.category, filename: f.filename, name: f.name, path: f.path }) : f);
+    }
+    if (Array.isArray(m.images) && m.images.length) {
+      o.images = m.images.map((im) => typeof im === 'string' ? im : im && ({ label: im.label, filename: im.filename, name: im.name, mimeType: im.mimeType, mime: im.mime, byteLen: im.byteLen, size: im.size, path: im.path }));
+    }
+    return o;
+  },
+  hasMedia(m) {
+    return Boolean(m && ((Array.isArray(m.presentations) && m.presentations.length) || (Array.isArray(m.files) && m.files.length) || (Array.isArray(m.images) && m.images.length)));
+  },
+  domMedia(ids) {
+    const want = new Set(ids);
+    const out = {};
+    for (const el of document.querySelectorAll('[data-message-id]')) {
+      const mid = el.getAttribute('data-message-id');
+      if (!mid || !want.has(mid)) continue;
+      const vids = [...el.querySelectorAll('video')].map((v) => v.currentSrc || v.getAttribute('src') || '').filter((u) => u.startsWith('blob:'));
+      const imgs = [...el.querySelectorAll('img')].map((i) => i.getAttribute('src') || '').filter((u) => u.startsWith('blob:'));
+      if (vids.length || imgs.length) out[mid] = { videos: vids, imgs };
+    }
+    return out;
+  },
+  domMsgs(n) {
+    return [...document.querySelectorAll('[data-message-id]')].slice(-n).map((el) => ({ id: el.getAttribute('data-message-id') || '', text: (el.innerText || '').trim() }));
+  },
+  token(listCachedAt, transcript, hasStop) {
+    const ids = transcript && Array.isArray(transcript.messageIds) ? transcript.messageIds : [];
+    const last = ids.length && transcript.messagesById ? transcript.messagesById[ids[ids.length - 1]] : null;
+    const lastLen = last ? String(last.content || last.text || '').length : 0;
+    const lastFlag = last ? (last.isTextStreaming ? 's' : (last.generationStatus || '')) : '';
+    return [location.pathname, listCachedAt, transcript ? (transcript.cachedAtMs || 0) : -1, ids.length, last ? (last.id || last.messageId || '') : '', lastLen, lastFlag, hasStop ? 1 : 0].join('|');
+  },
+};
+`
+
+// What to tell the person when the send script found no message box. Only a
+// page that is really signed out gets the "log in" hint; a signed-in page
+// without a recognisable box says so, with its language and path.
+export function describeNoComposer(data = {}) {
+  if (data && data.isLoggedIn === false) return '当前引擎里的 muse.ai 没有登录，请先登录（面板「弹窗登录」，或切到已登录的日常 Chrome）'
+  const lang = String(data?.lang || '未知')
+  const path = String(data?.path || data?.url || '未知')
+  return `页面已登录，但没找到 Muse 输入框（界面语言 ${lang} / 路径 ${path}），可能是 muse.ai 改版或页面尚未加载完，请稍后重试`
+}
+
 export function createMuseBridge(options = {}) {
   const chromeBrowser = options.chromeBrowser || createChromeOpenCliBrowser()
-  const headlessBrowser = options.headlessBrowser || createHeadlessBrowser()
+  const headlessBrowser = options.headlessBrowser || createHeadlessBrowser({ log: options.log })
   let enginePref = options.enginePref === 'chrome' || options.enginePref === 'headless' ? options.enginePref : 'auto'
   let activeEngine = 'none'
-  const pollIntervalMs = Number(options.pollIntervalMs) || 850
+  const waitPollMs = Number(options.waitPollMs) || 300
+  const waitSegmentMs = Number(options.waitSegmentMs) || 15000
+  const stableTicksNeeded = Number(options.stableTicks) || 3
   const replyTimeoutMs = Number(options.replyTimeoutMs) || 180000
+  const stats = { evaluates: 0 }
 
   const highQueue = []
   const normalQueue = []
@@ -206,97 +328,53 @@ export function createMuseBridge(options = {}) {
     }
   }
 
-const FIND_COMPOSER_JS = `(() => {
-        const direct = document.querySelector('textarea[placeholder="Message"], textarea[placeholder="消息"]');
-        if (direct && !direct.disabled) return direct;
-        const candidates = [...document.querySelectorAll('textarea')].filter((el) => {
-          if (el.disabled || el.readOnly) return false;
-          const r = el.getBoundingClientRect();
-          if (r.width < 80 || r.height < 18) return false;
-          const cs = getComputedStyle(el);
-          return cs.display !== 'none' && cs.visibility !== 'hidden';
-        });
-        if (!candidates.length) return null;
-        const inForm = candidates.filter((el) => el.closest('form'));
-        const pool = inForm.length ? inForm : candidates;
-        pool.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
-        return pool[0] || null;
-      })()`
-
-  function snapshotScript(targetSessionId, isPrimary) {
+  // One evaluate returns exactly the slice requested. `token` short-circuits
+  // to {unchanged:true} when nothing relevant changed since the caller last looked.
+  function snapshotScript(targetSessionId, isPrimary, opts = {}) {
+    const o = {
+      sessions: Boolean(opts.sessions),
+      tail: Number.isFinite(opts.tail) ? Math.max(0, Math.min(200, opts.tail)) : 0,
+      afterId: opts.afterId ? String(opts.afterId) : '',
+      dom: Boolean(opts.dom),
+      token: opts.token ? String(opts.token) : '',
+    }
     return `(async () => {
+      ${PAGE_LIB}
       const targetId = ${JSON.stringify(targetSessionId || '')};
       const wantPrimary = ${JSON.stringify(Boolean(isPrimary))};
-      const composerTa = ${FIND_COMPOSER_JS};
-      const isLoggedIn = Boolean(composerTa || document.querySelector('[data-testid="hatch-dock-rail"], [data-testid="hatch-thread-row"]'));
-      const openDb = () => new Promise((resolve, reject) => {
-        const req = indexedDB.open("hatch-chat-cache");
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      const getAll = (db, name) => new Promise((resolve) => {
-        if (!db.objectStoreNames.contains(name)) return resolve([]);
-        const tx = db.transaction(name, "readonly");
-        const q = tx.objectStore(name).getAll();
-        q.onsuccess = () => resolve(q.result || []);
-        q.onerror = () => resolve([]);
-      });
-      let sessions = [];
-      let transcript = null;
-      try {
-        const db = await openDb();
-        const sideLists = await getAll(db, "side-chat-lists");
-        if (sideLists.length) {
-          sideLists.sort((a, b) => (b.cachedAtMs || 0) - (a.cachedAtMs || 0));
-          sessions = sideLists[0]?.sessions || [];
-        }
-        if (wantPrimary) {
-          const mains = await getAll(db, "main-transcripts");
-          mains.sort((a, b) => (b.cachedAtMs || 0) - (a.cachedAtMs || 0));
-          transcript = mains[0] || null;
-        } else if (targetId) {
-          const sides = await getAll(db, "side-transcripts");
-          transcript = sides.find((r) => r.sessionId === targetId) || null;
-        }
-        db.close();
-      } catch (e) {}
-
-      const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[data-testid*="stop" i]');
-      const domMsgs = [...document.querySelectorAll('[data-message-id]')].slice(-12).map((el) => ({
-        id: el.getAttribute('data-message-id') || '',
-        text: (el.innerText || '').trim(),
-      }));
-
-      const domMedia = {};
-      for (const el of document.querySelectorAll('[data-message-id]')) {
-        const mid = el.getAttribute('data-message-id');
-        if (!mid) continue;
-        const vids = [...el.querySelectorAll('video')].map((v) => v.currentSrc || v.getAttribute('src') || '').filter((u) => u.startsWith('blob:'));
-        const imgs = [...el.querySelectorAll('img')].map((i) => i.getAttribute('src') || '').filter((u) => u.startsWith('blob:'));
-        if (vids.length || imgs.length) domMedia[mid] = { videos: vids, imgs };
+      const o = ${JSON.stringify(o)};
+      const isLoggedIn = H.isLoggedIn();
+      const hasStop = H.hasStop();
+      const needTranscript = o.tail > 0 || Boolean(o.token);
+      const { sessions, transcript, listCachedAt } = await H.load(targetId, wantPrimary, true, needTranscript);
+      const token = H.token(listCachedAt, transcript, hasStop);
+      const base = { isLoggedIn, url: location.href, activePath: location.pathname, hasStopButton: hasStop, token };
+      if (o.token && o.token === token) return { ...base, unchanged: true };
+      const match = (sessions || []).find((s) => s && (targetId ? s.session_id === targetId : (wantPrimary && s.is_primary)));
+      base.sessionUpdatedAt = Number((match && match.updated_at) || 0);
+      base.hasTranscript = Boolean(transcript);
+      base.transcriptCachedAtMs = Number((transcript && transcript.cachedAtMs) || 0);
+      if (o.sessions) base.sessions = sessions || [];
+      if (o.tail > 0 && transcript && Array.isArray(transcript.messageIds) && transcript.messagesById) {
+        let ids = transcript.messageIds;
+        if (o.afterId) { const i = ids.lastIndexOf(o.afterId); if (i >= 0) ids = ids.slice(i + 1); }
+        ids = ids.slice(-o.tail);
+        const raw = ids.map((id) => transcript.messagesById[id]).filter(Boolean);
+        base.rawMessages = raw.map(H.strip).filter(Boolean);
+        const mediaIds = raw.filter(H.hasMedia).map((m) => String(m.id || m.messageId || ''));
+        base.domMedia = mediaIds.length ? H.domMedia(mediaIds) : {};
+        base.hasMediaInCache = mediaIds.length > 0;
+      } else if (o.tail > 0) {
+        base.rawMessages = [];
+        base.domMedia = {};
       }
-
-      let rawMessages = [];
-      if (transcript && Array.isArray(transcript.messageIds) && transcript.messagesById) {
-        rawMessages = transcript.messageIds.slice(-60).map((id) => transcript.messagesById[id]).filter(Boolean);
-      }
-
-      return {
-        isLoggedIn,
-        url: location.href,
-        activePath: location.pathname,
-        hasStopButton: Boolean(stopBtn),
-        sessions,
-        hasTranscript: Boolean(transcript),
-        transcriptCachedAtMs: Number(transcript?.cachedAtMs || 0),
-        rawMessages,
-        domMsgs,
-        domMedia,
-      };
+      if (o.dom) base.domMsgs = H.domMsgs(12);
+      return base;
     })()`
   }
 
   async function evalWith(runner, js, timeoutMs = 18000) {
+    stats.evaluates++
     try {
       const { value, page } = await runner.evaluate(js, timeoutMs)
       return { ok: true, data: value, page, error: null }
@@ -305,7 +383,7 @@ const FIND_COMPOSER_JS = `(() => {
     }
   }
 
-  async function resolveRunner() {
+  async function resolveRunner(probeOpts = { sessions: true }) {
     if (enginePref === 'chrome') {
       activeEngine = 'chrome'
       return { runner: chromeBrowser, kind: 'chrome' }
@@ -317,14 +395,14 @@ const FIND_COMPOSER_JS = `(() => {
     // Auto mode: prefer headless ONLY if it has already logged in; otherwise use daily Chrome immediately (zero wasted RAM!)
     const headlessReady = headlessBrowser.isHeadlessReady ? await headlessBrowser.isHeadlessReady() : false
     if (headlessReady) {
-      const probe = await evalWith(headlessBrowser, snapshotScript('', true), 12000)
+      const probe = await evalWith(headlessBrowser, snapshotScript('', true, probeOpts), 12000)
       if (probe.ok && probe.data?.isLoggedIn) {
         activeEngine = 'headless'
         return { runner: headlessBrowser, kind: 'headless', initialSnap: probe }
       }
     }
     // Try daily Chrome (OpenCLI)
-    const chromeProbe = await evalWith(chromeBrowser, snapshotScript('', true), 12000)
+    const chromeProbe = await evalWith(chromeBrowser, snapshotScript('', true, probeOpts), 12000)
     if (chromeProbe.ok && chromeProbe.data?.isLoggedIn) {
       activeEngine = 'chrome'
       return { runner: chromeBrowser, kind: 'chrome', initialSnap: chromeProbe }
@@ -348,30 +426,70 @@ const FIND_COMPOSER_JS = `(() => {
     return resolved.runner
   }
 
+  function notConnected(kind, snap, extra = {}) {
+    if (!snap.ok) {
+      return {
+        connected: false,
+        needsLogin: enginePref !== 'chrome',
+        enginePref,
+        activeEngine: 'none',
+        error:
+          enginePref === 'chrome'
+            ? snap.error
+            : '日常 Chrome 未连上且后台静默版尚未登录：可以打开日常 Chrome，或点「弹窗登录静默版」登一次',
+        ...extra,
+      }
+    }
+    return {
+      connected: false,
+      needsLogin: true,
+      enginePref,
+      activeEngine: 'none',
+      error:
+        kind === 'headless'
+          ? '后台静默浏览器尚未登录 muse.ai，请点「弹窗登录 Muse」登一次，或切到「日常 Chrome」免登复用'
+          : '日常 Chrome 中的 muse.ai 尚未登录，请先在 Chrome 登录一次',
+      ...extra,
+    }
+  }
+
   async function navigateToSession(runner, { sessionId, isPrimary, newChat }) {
     if (newChat) {
-      await evalWith(runner, `(() => {
+      // The chats that exist before "new chat" is pressed: the send script
+      // refuses any of them, so a page that stayed on (or moved to) an
+      // existing thread never takes the new chat's first message.
+      const res = await evalWith(runner, `(async () => {
+        ${PAGE_LIB}
+        const fromPath = location.pathname;
+        const { sessions } = await H.load('', false, true, false);
+        const knownIds = (sessions || []).map((s) => s && s.session_id).filter(Boolean).map(String);
         const btn = document.querySelector('[data-testid="hatch-chat-compose"]');
         if (btn) btn.click();
-        return { clicked: Boolean(btn) };
+        return { clicked: Boolean(btn), fromPath, knownIds };
       })()`)
-      await sleep(700)
-      return
+      await sleep(500)
+      const knownIds = Array.isArray(res.data?.knownIds) ? res.data.knownIds.map(String) : []
+      const fromPath = String(res.data?.fromPath || '')
+      const m = fromPath.match(/^\/thread\/([^/]+)/)
+      if (m && !knownIds.includes(m[1])) knownIds.push(m[1])
+      return { clicked: Boolean(res.data?.clicked), fromPath, knownIds }
     }
     const desiredPath = isPrimary ? '/' : `/thread/${sessionId}`
     const navRes = await evalWith(runner, `(() => {
+      ${PAGE_DOM_SOURCE}
       const target = ${JSON.stringify(desiredPath)};
       if (location.pathname === target) return { already: true };
       if (target === '/') {
         const rows = [...document.querySelectorAll('[data-testid="hatch-thread-row"]')];
-        const mainRow = rows.find((r) => (r.innerText || '').trim().toLowerCase() === 'main chat');
+        const mainRow = rows.find((r) => isMainChatLabel(r.innerText));
         if (mainRow) { mainRow.click(); return { clicked: true }; }
       }
       location.assign(${JSON.stringify(MUSE_ORIGIN)} + target);
       return { assigned: true };
     })()`)
     if (!navRes.data?.already) {
-      await sleep(1600)
+      // The follow-up script polls for readiness itself; this only bridges the reload.
+      await sleep(navRes.data?.clicked ? 300 : 900)
     }
   }
 
@@ -381,7 +499,7 @@ const FIND_COMPOSER_JS = `(() => {
     return s.replace(/^sandbox:\/\//i, '').replace(/^\/+/, '')
   }
 
-  async function readSandboxWithRunner(runner, sandboxPath, destPath, maxBytes = 40 * 1024 * 1024) {
+  async function readSandboxWithRunner(runner, sandboxPath, destPath, maxBytes = 40 * 1024 * 1024, { baseDir, wantText } = {}) {
     const cleanPath = normalizeSandboxPath(sandboxPath)
     if (!cleanPath) return { ok: false, size: 0, error: '无效的文件路径' }
 
@@ -459,9 +577,119 @@ const FIND_COMPOSER_JS = `(() => {
     }
 
     const merged = Buffer.concat(parts)
-    await mkdir(dirname(destPath), { recursive: true })
-    await writeFile(destPath, merged)
-    return { ok: true, size: merged.length, resolvedPath: String(statRes.data.path || cleanPath) }
+    // Atomic, never through a symlink or onto a non-regular file; with baseDir
+    // (muse_read_file) the folder is verified again right before the write.
+    try {
+      await writeFileAtomically(destPath, merged, { baseDir })
+    } catch (err) {
+      const code = err?.code
+      const why = code === 'SYMLINK' ? '保存位置是符号链接' : code === 'NOT_A_FILE' ? '保存位置不是普通文件' : code === 'OUTSIDE_SAVE_DIR' ? '保存位置已不在允许目录内' : null
+      return { ok: false, size: 0, error: why ? `${why}，已拒绝写入` : `写入失败：${err?.message || err}` }
+    }
+    const out = { ok: true, size: merged.length, resolvedPath: String(statRes.data.path || cleanPath) }
+    // The preview comes from the bytes just downloaded, never from re-reading the path.
+    if (wantText && merged.length <= 64 * 1024) out.text = merged.toString('utf8')
+    return out
+  }
+
+  // Readiness wait + "before" snapshot + the send itself, in one evaluate.
+  // knownIds: for a new chat, the chats that existed before "new chat" was
+  // pressed; the send is refused on any of their thread pages.
+  function sendScript(text, targetId, wantPrimary, knownIds = null) {
+    return `(async () => {
+      ${PAGE_LIB}
+      const targetId = ${JSON.stringify(targetId || '')};
+      const wantPrimary = ${JSON.stringify(Boolean(wantPrimary))};
+      // Never type into a page that is not muse.ai, nor into another chat
+      // than the one asked for (the main chat is any non-thread path).
+      if (location.origin !== ${JSON.stringify(MUSE_ORIGIN_EXACT)}) return { ok: false, error: 'WRONG_ORIGIN', url: location.href };
+      const knownIds = new Set(${JSON.stringify(knownIds || [])});
+      const threadOf = () => { const m = location.pathname.match(/^\\/thread\\/([^/]+)/); return m ? m[1] : ''; };
+      const pathOk = () => wantPrimary
+        ? !threadOf()
+        : targetId
+          ? location.pathname === '/thread/' + targetId
+          : !knownIds.has(threadOf());
+      let ta = null;
+      for (let i = 0; i < 24 && !(ta && pathOk()); i++) {
+        ta = pathOk() ? H.composer() : null;
+        if (!ta) await new Promise((r) => setTimeout(r, 250));
+      }
+      if (!pathOk()) return { ok: false, error: 'WRONG_PATH', url: location.href, path: location.pathname };
+      if (!ta) return { ok: false, error: 'NO_TEXTAREA', url: location.href, path: location.pathname, lang: String(document.documentElement.lang || navigator.language || ''), isLoggedIn: H.isLoggedIn() };
+      const { transcript } = await H.load(targetId, wantPrimary, false, true);
+      const ids = transcript && Array.isArray(transcript.messageIds) ? transcript.messageIds : [];
+      const beforeAssistantIds = [];
+      for (const id of ids.slice(-80)) { const m = transcript.messagesById && transcript.messagesById[id]; if (m && m.role !== 'user') beforeAssistantIds.push(String(m.id || m.messageId || id)); }
+      const dom = H.domMsgs(12).filter((m) => m.id.startsWith('assistant-msg-'));
+      const beforeLastDomId = dom.length ? dom[dom.length - 1].id : '';
+      // The page may have moved on while the cache was read: check again
+      // right before typing, and again right before submitting.
+      if (!pathOk() || H.composer() !== ta) return { ok: false, error: 'PAGE_CHANGED', url: location.href, path: location.pathname };
+      ta.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      const originalValue = ta.value;
+      if (setter) setter.call(ta, ${JSON.stringify(text)});
+      else ta.value = ${JSON.stringify(text)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 150));
+      // Only a button labelled send / 发送 (or a submit button that is not
+      // attach / voice) is clicked; otherwise Enter, never a guessed button.
+      if (!pathOk() || H.composer() !== ta) {
+        // Undo our own text only while the page is still on the chat we
+        // typed into (the box was merely re-rendered); once the chat has
+        // changed, the box may belong to another chat and is left alone.
+        if (pathOk() && ta.value === ${JSON.stringify(text)}) {
+          if (setter) setter.call(ta, originalValue || ''); else ta.value = originalValue || '';
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        return { ok: false, error: 'PAGE_CHANGED', url: location.href, path: location.pathname };
+      }
+      const sendBtn = findSendButton(ta);
+      let method = 'enter';
+      if (sendBtn) { sendBtn.click(); method = 'button'; }
+      else ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      return { ok: true, method, url: location.href, beforeAssistantIds, beforeLastDomId };
+    })()`
+  }
+
+  // Waits inside the page for the new assistant message to finish. Returns
+  // after `segmentMs` at the latest so the caller can report progress and
+  // keep CDP timeouts short; the caller loops until done.
+  function waitReplyScript({ beforeAssistantIds, beforeLastDomId, targetId, wantPrimary, lastText, stableTicks, segmentMs, pollMs, stableNeeded }) {
+    return `(async () => {
+      ${PAGE_LIB}
+      const before = new Set(${JSON.stringify(beforeAssistantIds || [])});
+      const beforeLastDomId = ${JSON.stringify(beforeLastDomId || '')};
+      const deadline = Date.now() + ${Number(segmentMs)};
+      const pollMs = ${Number(pollMs)};
+      let last = ${JSON.stringify(lastText || '')};
+      let stable = ${Number(stableTicks || 0)};
+      for (;;) {
+        const m = location.pathname.match(/^\\/thread\\/([a-zA-Z0-9-]+)/);
+        const targetId = m ? m[1] : ${JSON.stringify(targetId || '')};
+        const wantPrimary = m ? false : ${JSON.stringify(Boolean(wantPrimary))};
+        const { transcript } = await H.load(targetId, wantPrimary, false, true);
+        const ids = transcript && Array.isArray(transcript.messageIds) ? transcript.messageIds.slice(-30) : [];
+        const raw = ids.map((id) => transcript.messagesById[id]).filter(Boolean);
+        const newA = [...raw].reverse().find((x) => x && x.role !== 'user' && !before.has(String(x.id || x.messageId || '')));
+        let text = newA ? String(newA.content || newA.text || '') : '';
+        if (!text) {
+          const domA = [...document.querySelectorAll('[data-message-id]')].reverse().find((el) => { const id = el.getAttribute('data-message-id') || ''; return id.startsWith('assistant-msg-') && id !== beforeLastDomId && (el.innerText || '').trim().length > 0; });
+          if (domA) text = (domA.innerText || '').trim();
+        }
+        const streaming = Boolean(newA && (newA.isTextStreaming || newA.generationStatus === 'streaming' || newA.generationStatus === 'running')) || H.hasStop();
+        if (text && text !== last) { last = text; stable = 0; }
+        else if (text && !streaming) {
+          stable += 1;
+          if (stable >= ${Number(stableNeeded)}) {
+            return { done: true, text: last, sessionId: targetId, isPrimary: wantPrimary, message: newA ? H.strip(newA) : null };
+          }
+        }
+        if (Date.now() >= deadline) return { done: false, text: last, stable, sessionId: targetId, isPrimary: wantPrimary };
+        await new Promise((r) => setTimeout(r, pollMs));
+      }
+    })()`
   }
 
   return {
@@ -474,37 +702,20 @@ const FIND_COMPOSER_JS = `(() => {
       if (enginePref !== 'auto') activeEngine = enginePref
     },
 
+    stats() {
+      return { ...stats, headless: headlessBrowser.stats ? headlessBrowser.stats() : null }
+    },
+
+    scheduleReaperOnExit() {
+      headlessBrowser.scheduleReaperOnExit?.()
+    },
+
     async checkStatus() {
       return enqueue(async () => {
-        const resolved = await resolveRunner()
-        const snap = resolved.initialSnap || (await evalWith(resolved.runner, snapshotScript('', true), 15000))
-        if (!snap.ok) {
-          return {
-            connected: false,
-            needsLogin: enginePref !== 'chrome',
-            enginePref,
-            activeEngine: 'none',
-            error:
-              enginePref === 'chrome'
-                ? snap.error
-                : '日常 Chrome 未连上且后台静默版尚未登录：可以打开日常 Chrome，或点「弹窗登录静默版」登一次',
-            tabId: null,
-            url: null,
-          }
-        }
-        if (!snap.data?.isLoggedIn) {
-          return {
-            connected: false,
-            needsLogin: true,
-            enginePref,
-            activeEngine: 'none',
-            error:
-              resolved.kind === 'headless'
-                ? '后台静默浏览器尚未登录 muse.ai，请点「弹窗登录 Muse」登一次，或切到「日常 Chrome」免登复用'
-                : '日常 Chrome 中的 muse.ai 尚未登录，请先在 Chrome 登录，或切到「后台静默」登录一次',
-            tabId: snap.page?.targetId || null,
-            url: snap.data?.url || null,
-          }
+        const resolved = await resolveRunner({ sessions: false })
+        const snap = resolved.initialSnap || (await evalWith(resolved.runner, snapshotScript('', true, { sessions: false }), 15000))
+        if (!snap.ok || !snap.data?.isLoggedIn) {
+          return notConnected(resolved.kind, snap, { tabId: snap.page?.targetId || null, url: snap.data?.url || null })
         }
         activeEngine = resolved.kind
         return {
@@ -521,39 +732,14 @@ const FIND_COMPOSER_JS = `(() => {
 
     async listSessions() {
       return enqueue(async () => {
-        const resolved = await resolveRunner()
-        let snap = resolved.initialSnap || (await evalWith(resolved.runner, snapshotScript('', true), 15000))
-        if (!snap.ok) {
-          return {
-            connected: false,
-            needsLogin: enginePref !== 'chrome',
-            enginePref,
-            activeEngine: 'none',
-            error:
-              enginePref === 'chrome'
-                ? snap.error
-                : '日常 Chrome 未连上且后台静默版尚未登录：可以打开日常 Chrome，或点「弹窗登录静默版」登一次',
-            sessions: [],
-          }
-        }
-        if (!snap.data?.isLoggedIn) {
-          return {
-            connected: false,
-            needsLogin: true,
-            enginePref,
-            activeEngine: 'none',
-            error:
-              resolved.kind === 'headless'
-                ? '后台静默浏览器尚未登录 muse.ai，请点下方「弹窗登录 Muse」登一次，或直接切到「日常 Chrome」免登使用'
-                : '日常 Chrome 中的 muse.ai 尚未登录，请先在 Chrome 登录一次',
-            sessions: [],
-          }
-        }
+        const resolved = await resolveRunner({ sessions: true })
+        let snap = resolved.initialSnap || (await evalWith(resolved.runner, snapshotScript('', true, { sessions: true }), 15000))
+        if (!snap.ok || !snap.data?.isLoggedIn) return notConnected(resolved.kind, snap, { sessions: [] })
         activeEngine = resolved.kind
         if (!(snap.data.sessions?.length > 0)) {
           for (let i = 0; i < 4; i++) {
             await sleep(700)
-            snap = await evalWith(resolved.runner, snapshotScript('', true), 15000)
+            snap = await evalWith(resolved.runner, snapshotScript('', true, { sessions: true }), 15000)
             if (snap.ok && (snap.data?.sessions?.length || 0) > 0) break
           }
         }
@@ -568,23 +754,18 @@ const FIND_COMPOSER_JS = `(() => {
       })
     },
 
-    async readHistory({ sessionId, isPrimary, forceLive }) {
+    async readHistory({ sessionId, isPrimary, forceLive, limit, afterId }) {
+      const tail = Math.max(1, Math.min(200, Number(limit) || 60))
       return enqueue(async () => {
         const runner = await getActiveRunner()
-        let snap = await evalWith(runner, snapshotScript(sessionId, isPrimary), 15000)
+        const opts = { tail, afterId: afterId || '' }
+        let snap = await evalWith(runner, snapshotScript(sessionId, isPrimary, opts), 15000)
         if (!snap.ok) throw new Error(snap.error || 'Muse 引擎不可用')
 
         const desiredPath = isPrimary ? '/' : `/thread/${sessionId}`
-        const currentPath = (() => {
-          try { return new URL(snap.data?.url || MUSE_ORIGIN).pathname } catch { return '' }
-        })()
-        const hasMediaInCache = (snap.data?.rawMessages || []).some(
-          (m) => (Array.isArray(m?.presentations) && m.presentations.length > 0) || (Array.isArray(m?.files) && m.files.length > 0)
-        )
-        const matchingSession = (snap.data?.sessions || []).find(
-          (s) => s && (s.session_id === sessionId || (isPrimary && s.is_primary))
-        )
-        const sessionUpdatedAt = Number(matchingSession?.updated_at || 0)
+        const currentPath = String(snap.data?.activePath || '')
+        const hasMediaInCache = Boolean(snap.data?.hasMediaInCache)
+        const sessionUpdatedAt = Number(snap.data?.sessionUpdatedAt || 0)
         const transcriptCachedAtMs = Number(snap.data?.transcriptCachedAtMs || 0)
         const isStale = Boolean(sessionUpdatedAt > 0 && sessionUpdatedAt > transcriptCachedAtMs + 1500)
 
@@ -594,7 +775,7 @@ const FIND_COMPOSER_JS = `(() => {
           await navigateToSession(runner, { sessionId, isPrimary, newChat: false })
           source = 'live'
           for (let i = 0; i < 6; i++) {
-            snap = await evalWith(runner, snapshotScript(sessionId, isPrimary), 15000)
+            snap = await evalWith(runner, snapshotScript(sessionId, isPrimary, opts), 15000)
             const domCount = Object.keys(snap.data?.domMedia || {}).length
             const freshCached = Number(snap.data?.transcriptCachedAtMs || 0) >= sessionUpdatedAt - 500
             if (snap.ok && snap.data?.hasTranscript && (snap.data.rawMessages?.length || 0) > 0 && (!isStale || freshCached) && (!hasMediaInCache || domCount > 0)) break
@@ -604,81 +785,58 @@ const FIND_COMPOSER_JS = `(() => {
 
         const domMedia = snap.data?.domMedia || {}
         const messages = (snap.data?.rawMessages || []).map((m) => normalizeMessage(m, domMedia)).filter(Boolean)
-        return { sessionId, isPrimary: Boolean(isPrimary), messages, source }
+        return { sessionId, isPrimary: Boolean(isPrimary), messages, source, token: snap.data?.token || null }
       }, true)
     },
 
     async syncSnapshot(opts = {}) {
       const targetId = opts?.sessionId || ''
       const wantPrimary = Boolean(opts?.isPrimary)
+      const token = opts?.token ? String(opts.token) : ''
+      const tail = Math.max(1, Math.min(200, Number(opts?.limit) || 60))
+      const snapOpts = { sessions: true, tail, token }
       // Normal priority: never delays user-triggered clicks, sends, or video playback
       return enqueue(async () => {
         let runner
         let kind
         let snap
         if (activeEngine === 'none') {
-          const resolved = await resolveRunner()
+          const resolved = await resolveRunner({ sessions: true, tail: 0 })
           runner = resolved.runner
           kind = resolved.kind
-          snap = resolved.initialSnap || (await evalWith(runner, snapshotScript(targetId, wantPrimary), 12000))
-          // If resolveRunner probed with empty targetId and we need a specific thread, read that thread in one pass
-          if (snap.ok && snap.data?.isLoggedIn && targetId && !wantPrimary) {
-            snap = await evalWith(runner, snapshotScript(targetId, wantPrimary), 12000)
+          snap = resolved.initialSnap || (await evalWith(runner, snapshotScript(targetId, wantPrimary, snapOpts), 12000))
+          if (snap.ok && snap.data?.isLoggedIn && !snap.data.rawMessages && (targetId || wantPrimary)) {
+            snap = await evalWith(runner, snapshotScript(targetId, wantPrimary, snapOpts), 12000)
           }
         } else {
           runner = await getActiveRunner()
           kind = enginePref === 'auto' ? activeEngine : enginePref
-          snap = await evalWith(runner, snapshotScript(targetId, wantPrimary), 12000)
+          snap = await evalWith(runner, snapshotScript(targetId, wantPrimary, snapOpts), 12000)
           if (!snap.ok && enginePref === 'auto') {
             activeEngine = 'none'
-            const resolved = await resolveRunner()
+            const resolved = await resolveRunner({ sessions: true, tail: 0 })
             runner = resolved.runner
             kind = resolved.kind
-            snap = resolved.initialSnap || (await evalWith(runner, snapshotScript(targetId, wantPrimary), 12000))
+            snap = resolved.initialSnap || (await evalWith(runner, snapshotScript(targetId, wantPrimary, snapOpts), 12000))
           }
         }
 
-        if (!snap.ok) {
+        if (!snap.ok || !snap.data?.isLoggedIn) {
           activeEngine = 'none'
-          return {
-            connected: false,
-            needsLogin: enginePref !== 'chrome',
-            enginePref,
-            activeEngine: 'none',
-            error:
-              enginePref === 'chrome'
-                ? snap.error
-                : '日常 Chrome 未连上且后台静默版尚未登录：可以打开日常 Chrome，或点「弹窗登录静默版」登一次',
+          return notConnected(kind, snap, {
             sessions: [],
             sessionId: targetId || null,
             isPrimary: wantPrimary,
             messages: [],
             isGenerating: false,
             transcriptStale: false,
-          }
-        }
-
-        if (!snap.data?.isLoggedIn) {
-          activeEngine = 'none'
-          return {
-            connected: false,
-            needsLogin: true,
-            enginePref,
-            activeEngine: 'none',
-            error:
-              kind === 'headless'
-                ? '后台静默浏览器尚未登录 muse.ai，请点「弹窗登录 Muse」登一次，或切到「日常 Chrome」免登复用'
-                : '日常 Chrome 中的 muse.ai 尚未登录，请先在 Chrome 登录一次',
-            sessions: [],
-            sessionId: targetId || null,
-            isPrimary: wantPrimary,
-            messages: [],
-            isGenerating: false,
-            transcriptStale: false,
-          }
+          })
         }
 
         activeEngine = kind
+        if (snap.data.unchanged) {
+          return { connected: true, needsLogin: false, enginePref, activeEngine, error: null, unchanged: true, token: snap.data.token, isGenerating: Boolean(snap.data.hasStopButton) }
+        }
         const sessions = formatSessions(snap.data?.sessions)
         const domMedia = snap.data?.domMedia || {}
         const messages = (snap.data?.rawMessages || []).map((m) => normalizeMessage(m, domMedia)).filter(Boolean)
@@ -709,6 +867,7 @@ const FIND_COMPOSER_JS = `(() => {
           messages,
           isGenerating,
           transcriptStale,
+          token: snap.data?.token || null,
         }
       }, false)
     },
@@ -809,131 +968,101 @@ const FIND_COMPOSER_JS = `(() => {
       }, !fastOnly)
     },
 
-    async readSandboxFile({ sandboxPath, destPath, maxBytes }) {
+    async readSandboxFile({ sandboxPath, destPath, maxBytes, baseDir, wantText }) {
       return enqueue(async () => {
         const runner = await getActiveRunner()
-        return readSandboxWithRunner(runner, sandboxPath, destPath, maxBytes)
+        return readSandboxWithRunner(runner, sandboxPath, destPath, maxBytes, { baseDir, wantText })
       }, true)
     },
 
-    async sendMessage({ sessionId, isPrimary, newChat, text, onProgress }) {
+    async sendMessage({ sessionId, isPrimary, newChat, text, onProgress, includeMessages }) {
       const cleanInput = String(text || '').trim()
       if (!cleanInput) return { ok: false, sessionId: sessionId || null, reply: null, messages: [], error: '消息不能为空' }
 
       return enqueue(async () => {
         const runner = await getActiveRunner()
-        await navigateToSession(runner, { sessionId, isPrimary, newChat })
-
-        let ready = false
-        for (let i = 0; i < 8; i++) {
-          const chk = await evalWith(runner, `({ ready: Boolean(${FIND_COMPOSER_JS}), url: location.href })`)
-          if (chk.ok && chk.data?.ready) {
-            ready = true
-            break
-          }
-          await sleep(500)
-        }
-        if (!ready) {
-          return { ok: false, sessionId: sessionId || null, reply: null, messages: [], error: '未找到 Muse 输入框，请确认当前引擎已登录 muse.ai' }
+        const nav = await navigateToSession(runner, { sessionId, isPrimary, newChat })
+        if (newChat && !nav?.clicked) {
+          return { ok: false, sessionId: null, reply: null, messages: [], error: '没找到 Muse 的「新建对话」按钮，没有发送' }
         }
 
-        const beforeSnap = await evalWith(runner, snapshotScript(newChat ? '' : (sessionId || ''), Boolean(isPrimary && !newChat)), 15000)
-        const beforeAssistantIds = new Set(
-          (beforeSnap.data?.rawMessages || [])
-            .filter((m) => m && m.role !== 'user')
-            .map((m) => String(m.id || m.messageId || ''))
-        )
-        const beforeDomAssistant = (beforeSnap.data?.domMsgs || []).filter((m) => m.id.startsWith('assistant-msg-'))
-        const beforeLastDomId = beforeDomAssistant.length ? beforeDomAssistant[beforeDomAssistant.length - 1].id : ''
-
-        const sendRes = await evalWith(runner, `(async () => {
-          const ta = ${FIND_COMPOSER_JS};
-          if (!ta) return { ok: false, error: 'NO_TEXTAREA' };
-          ta.focus();
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-          if (setter) setter.call(ta, ${JSON.stringify(cleanInput)});
-          else ta.value = ${JSON.stringify(cleanInput)};
-          ta.dispatchEvent(new Event('input', { bubbles: true }));
-          await new Promise((r) => setTimeout(r, 150));
-
-          const form = ta.closest('form') || ta.parentElement?.parentElement?.parentElement;
-          const btns = form ? [...form.querySelectorAll('button')] : [];
-          const sendBtn =
-            btns.find((b) => !b.disabled && /send|发送/i.test(b.getAttribute('aria-label') || b.textContent || '')) ||
-            btns.find((b) => !b.disabled && b.getAttribute('type') === 'submit') ||
-            btns.reverse().find((b) => !b.disabled && !/attach|dictate|voice|mic|附件|语音|麦克风/i.test(b.getAttribute('aria-label') || ''));
-          if (sendBtn) {
-            sendBtn.click();
-            return { ok: true, method: 'button', url: location.href };
-          }
-          ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-          return { ok: true, method: 'enter', url: location.href };
-        })()`)
-
+        const targetId = newChat ? '' : (sessionId || '')
+        const wantPrimary = Boolean(isPrimary && !newChat)
+        const sendRes = await evalWith(runner, sendScript(cleanInput, targetId, wantPrimary, newChat ? nav.knownIds : null), 12000)
         if (!sendRes.ok || !sendRes.data?.ok) {
-          return { ok: false, sessionId: sessionId || null, reply: null, messages: [], error: sendRes.error || '发送失败' }
+          const code = sendRes.data?.error
+          const err =
+            code === 'NO_TEXTAREA'
+              ? describeNoComposer(sendRes.data)
+              : code === 'WRONG_ORIGIN'
+                ? `引擎当前页面不是 muse.ai（${sendRes.data?.url || '未知地址'}），没有发送`
+                : code === 'WRONG_PATH' || code === 'PAGE_CHANGED'
+                  ? `${code === 'PAGE_CHANGED' ? '发送前页面切走了' : '没能切到目标对话'}（当前路径 ${sendRes.data?.path || '未知'}），没有发送，请重试`
+                  : sendRes.error || code || '发送失败'
+          return { ok: false, sessionId: sessionId || null, reply: null, messages: [], error: err }
         }
 
         const started = Date.now()
         let activeSessionId = newChat ? null : (sessionId || null)
-        let activePrimary = Boolean(isPrimary && !newChat)
+        let activePrimary = wantPrimary
         let latestText = ''
         let stableTicks = 0
+        let done = false
+        let finalMessage = null
 
-        while (Date.now() - started < replyTimeoutMs) {
-          await sleep(pollIntervalMs)
-          const urlRes = await evalWith(runner, `({ pathname: location.pathname })`)
-          const pathname = urlRes.data?.pathname || ''
-          const threadMatch = pathname.match(/^\/thread\/([a-zA-Z0-9-]+)/)
-          if (threadMatch) {
-            activeSessionId = threadMatch[1]
+        while (!done && Date.now() - started < replyTimeoutMs) {
+          const remaining = replyTimeoutMs - (Date.now() - started)
+          const segment = Math.max(1000, Math.min(waitSegmentMs, remaining))
+          const w = await evalWith(
+            runner,
+            waitReplyScript({
+              beforeAssistantIds: sendRes.data.beforeAssistantIds,
+              beforeLastDomId: sendRes.data.beforeLastDomId,
+              targetId: activeSessionId || '',
+              wantPrimary: activePrimary,
+              lastText: latestText,
+              stableTicks,
+              segmentMs: segment,
+              pollMs: waitPollMs,
+              stableNeeded: stableTicksNeeded,
+            }),
+            segment + 8000
+          )
+          if (!w.ok || !w.data) {
+            await sleep(500)
+            continue
+          }
+          if (w.data.sessionId && !w.data.isPrimary) {
+            activeSessionId = w.data.sessionId
             activePrimary = false
           }
-
-          const snap = await evalWith(runner, snapshotScript(activeSessionId || '', activePrimary), 15000)
-          if (!snap.ok || !snap.data) continue
-
-          const domMedia = snap.data.domMedia || {}
-          const msgs = (snap.data.rawMessages || []).map((m) => normalizeMessage(m, domMedia)).filter(Boolean)
-          const newAssistant = [...msgs].reverse().find((m) => m.role === 'assistant' && !beforeAssistantIds.has(m.id))
-
-          const domAssistant = [...(snap.data.domMsgs || [])]
-            .reverse()
-            .find((d) => d.id.startsWith('assistant-msg-') && d.id !== beforeLastDomId && d.text.length > 0)
-
-          const candidateText = newAssistant?.content || cleanMuseText(domAssistant?.text || '')
-          const stillStreaming = Boolean(newAssistant?.isStreaming || snap.data.hasStopButton)
-
-          if (candidateText && candidateText !== latestText) {
-            latestText = candidateText
-            stableTicks = 0
-            if (typeof onProgress === 'function') {
-              onProgress({ sessionId: activeSessionId, text: latestText, isStreaming: true })
-            }
-          } else if (candidateText && !stillStreaming) {
-            stableTicks += 1
-            if (stableTicks >= 2) {
-              if (typeof onProgress === 'function') {
-                onProgress({ sessionId: activeSessionId, text: latestText, isStreaming: false })
-              }
-              return {
-                ok: true,
-                sessionId: activeSessionId,
-                reply: latestText,
-                messages: msgs,
-              }
-            }
+          const text = cleanMuseText(w.data.text || '')
+          if (text && (text !== latestText || w.data.done)) {
+            latestText = text
+            if (typeof onProgress === 'function') onProgress({ sessionId: activeSessionId, text: latestText, isStreaming: !w.data.done })
+          }
+          stableTicks = Number(w.data.stable || 0)
+          if (w.data.done) {
+            done = true
+            finalMessage = w.data.message || null
+            latestText = text
           }
         }
 
-        const finalSnap = await evalWith(runner, snapshotScript(activeSessionId || '', activePrimary), 15000)
-        const finalDomMedia = finalSnap.data?.domMedia || {}
-        const finalMsgs = (finalSnap.data?.rawMessages || []).map((m) => normalizeMessage(m, finalDomMedia)).filter(Boolean)
+        let messages = []
+        if (includeMessages !== false) {
+          const finalSnap = await evalWith(runner, snapshotScript(activeSessionId || '', activePrimary, { tail: 60 }), 15000)
+          const finalDomMedia = finalSnap.data?.domMedia || {}
+          messages = (finalSnap.data?.rawMessages || []).map((m) => normalizeMessage(m, finalDomMedia)).filter(Boolean)
+        } else if (finalMessage) {
+          const n = normalizeMessage(finalMessage, {})
+          if (n) messages = [n]
+        }
         const out = {
           ok: Boolean(latestText),
           sessionId: activeSessionId,
           reply: latestText || null,
-          messages: finalMsgs,
+          messages,
         }
         if (!latestText) out.error = '等待 Muse 回复超时（已发送，请稍后刷新查看）'
         return out
@@ -948,6 +1077,10 @@ const FIND_COMPOSER_JS = `(() => {
               activeEngine = 'headless'
               opts?.onLoggedIn?.()
             },
+            onLoginFailed(reason) {
+              if (activeEngine === 'headless') activeEngine = 'none'
+              opts?.onLoginFailed?.(reason)
+            },
           })
           return { ok: true }
         } catch (err) {
@@ -958,10 +1091,21 @@ const FIND_COMPOSER_JS = `(() => {
 
     async stopEngine() {
       return enqueue(async () => {
-        await headlessBrowser.stopRunningEngine()
-        if (activeEngine === 'headless') activeEngine = 'none'
-        return { ok: true }
+        const res = await headlessBrowser.stopRunningEngine()
+        const stopped = !res || res.stopped !== false
+        if (stopped && activeEngine === 'headless') activeEngine = 'none'
+        return stopped ? { ok: true } : { ok: false, error: '无法确认后台引擎的进程身份（读不到进程信息），本次没有关闭' }
       })
+    },
+
+    // Silent-engine binary choice (standard browser vs chrome-headless-shell)
+    // and whether a shell fallback is in force. Never throws.
+    async engineInfo() {
+      try {
+        return headlessBrowser.engineInfo ? await headlessBrowser.engineInfo() : null
+      } catch {
+        return null
+      }
     },
   }
 }

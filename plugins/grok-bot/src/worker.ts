@@ -28,12 +28,10 @@ import type {
 import {
   normalizeSdkBot,
   SdkSessionManager,
-  startLocalSdkProxy,
   transcriptToReceipts,
-  type LocalSdkProxyHandle,
   type SdkClientLike,
-  type SecretStoreLike,
 } from './sdk-adapter'
+import { startSdkBridge, type SdkBridgeServer } from './sdk-bridge.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -48,6 +46,10 @@ const DEFAULT_WAIT_TIMEOUT_SEC = 120
 const FOLLOWUP_WATCH_MS = 15000
 
 const PLUGIN_ID_SUFFIX = '.grok-bot-direct'
+// Short, visible everywhere the plugin names itself: this is a community
+// plugin, not affiliated with or endorsed by Grok, xAI or Cursor.
+const STATUS_BAR_LABEL = 'Grok Bot (非官方)'
+const DEFAULT_CONFIG_DIR = join(homedir(), '.config', 'orca-grok-bot-sdk')
 const DEFAULT_PRESETS_BY_NAME: Record<string, PromptPreset[]> = {}
 
 export interface WorkerTiming {
@@ -77,6 +79,8 @@ export type OrcaCliRunner = (args: string[], options?: { input?: string; timeout
 export type AppLauncher = () => Promise<void>
 
 function resolveGrokBotCommand(): { bin: string; prefixArgs: string[] } {
+  const envCli = process.env.GROK_BOT_CLI
+  if (envCli && existsSync(envCli)) return { bin: envCli, prefixArgs: [] }
   const localBin = join(homedir(), '.local', 'bin', 'grok-bot')
   if (existsSync(localBin)) return { bin: localBin, prefixArgs: [] }
   const bundledScript =
@@ -194,6 +198,62 @@ export async function defaultAppLauncher(): Promise<void> {
   }
 }
 
+// Opens a URL in the system default browser from the worker. The panel's
+// orca.shell.openExternal is tried first (it is Orca's consented path); this is
+// the fallback the person can press when that prompt was cancelled, could not
+// be shown, or the browser simply did not appear.
+export type UrlOpener = (url: string) => Promise<void>
+export async function defaultUrlOpener(url: string): Promise<void> {
+  if (process.platform === 'darwin') await execFileAsync('open', [url], { timeout: 10000 })
+  // No shell on Windows: rundll32 hands the URL to the default browser without
+  // cmd.exe parsing it (`cmd /c start` would interpret & | ^ % in the string).
+  else if (process.platform === 'win32') await execFileAsync('rundll32.exe', ['url.dll,FileProtocolHandler', url], { timeout: 10000, windowsHide: true })
+  else await execFileAsync('xdg-open', [url], { timeout: 10000 })
+}
+
+// Only the SDK's own authorization page may be opened this way, and only in
+// the exact shape createLogin() produces: https://cursor.com/loginDeepControl
+// with the known query keys and a strict character set per value. Anything
+// else (other hosts, credentials, ports, fragments, percent-encoding, shell
+// metacharacters, whitespace, control characters, unknown or repeated keys)
+// is refused, so the string can never reach a shell or a different site.
+const LOGIN_QUERY_RULES: Record<string, RegExp> = {
+  challenge: /^[A-Za-z0-9_-]{43}$/, // base64url(sha256(verifier)), always 43 characters
+  uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, // randomUUID(): v4
+  mode: /^login$/,
+  redirectTarget: /^sand$/,
+  supportsSelectedTeamLogin: /^true$/,
+}
+const LOGIN_REQUIRED_KEYS = Object.keys(LOGIN_QUERY_RULES)
+
+export function isSdkLoginUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || url.length > 1024) return false
+  // Raw string first: no whitespace, control characters, percent-encoding or
+  // shell metacharacters anywhere, and the query may only be key=value pairs.
+  if (!/^https:\/\/cursor\.com\/loginDeepControl\?[A-Za-z0-9_.=&-]+$/.test(url)) return false
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  if (u.protocol !== 'https:' || u.hostname !== 'cursor.com' || u.pathname !== '/loginDeepControl') return false
+  if (u.username || u.password || u.port || u.hash) return false
+  // The raw character set above leaves plain `key=value` pairs only; parse them
+  // by hand so nothing is decoded or merged on the way.
+  const seen = new Set<string>()
+  for (const pair of u.search.slice(1).split('&')) {
+    const eq = pair.indexOf('=')
+    if (eq <= 0 || pair.indexOf('=', eq + 1) !== -1) return false
+    const key = pair.slice(0, eq)
+    const value = pair.slice(eq + 1)
+    const rule = Object.hasOwn(LOGIN_QUERY_RULES, key) ? LOGIN_QUERY_RULES[key] : null
+    if (!rule || seen.has(key) || !rule.test(value)) return false
+    seen.add(key)
+  }
+  return LOGIN_REQUIRED_KEYS.every((k) => seen.has(k))
+}
+
 function normalizeReplies(raw: unknown): GrokReply[] {
   if (!Array.isArray(raw)) return []
   return raw
@@ -309,32 +369,23 @@ function delay(ms: number): Promise<void> {
 let activeWaits = new Set<string>()
 let activeWatchControllers = new Map<string, AbortController>()
 let activeTimers = new Set<ReturnType<typeof setTimeout>>()
-let activeLocalProxy: LocalSdkProxyHandle | null = null
-
-function createOrcaSecretStore(orca: OrcaWorkerApi): SecretStoreLike {
-  return {
-    async get(key: string): Promise<string | null> {
-      try {
-        const res = await orca.host.call('secrets.get', { key })
-        return typeof res?.value === 'string' ? res.value : null
-      } catch {
-        return null
-      }
-    },
-    async set(key: string, value: string): Promise<void> {
-      await orca.host.call('secrets.set', { key, value })
-    },
-    async delete(key: string): Promise<void> {
-      await orca.host.call('secrets.delete', { key }).catch(() => {})
-    },
-  }
-}
 let isShuttingDown = false
+let activeBridge: SdkBridgeServer | null = null
+let bridgeStarting: Promise<void> | null = null
 
 export interface SdkManagerLike {
   getClient(): Promise<SdkClientLike | null>
   invalidate(): void
   startBrowserLogin(onComplete: (ok: boolean, error?: string) => void): { loginUrl: string }
+}
+
+export interface WorkerExtras {
+  /** Where mcp-entry.json and workbench.grokchat go; defaults to ~/.config/orca-grok-bot-sdk. */
+  configDir?: string
+  /** Where the local SDK bridge writes its handle file; defaults to configDir. `null` disables the bridge. */
+  bridgeHandleDir?: string | null
+  /** Record the installed mcp-server.mjs path for the manifest's MCP launcher (default true). */
+  writeMcpPointer?: boolean
 }
 
 export function registerWorkerHandlers(
@@ -343,34 +394,24 @@ export function registerWorkerHandlers(
   launcher: AppLauncher = defaultAppLauncher,
   timing: WorkerTiming = DEFAULT_TIMING,
   orcaCli: OrcaCliRunner = defaultOrcaCliRunner,
-  sdkManagerArg?: SdkManagerLike
+  sdkManager?: SdkManagerLike,
+  openUrl: UrlOpener = defaultUrlOpener,
+  extras: WorkerExtras = {}
 ): void {
-  const isDefaultSdk = !sdkManagerArg
-  const sdkManager: SdkManagerLike =
-    sdkManagerArg || new SdkSessionManager({ secretStore: createOrcaSecretStore(orca) })
   isShuttingDown = false
   activeWaits = new Set<string>()
   for (const ctrl of activeWatchControllers.values()) ctrl.abort()
   activeWatchControllers = new Map<string, AbortController>()
-
-  if (isDefaultSdk) {
-    if (activeLocalProxy) {
-      void activeLocalProxy.close().catch(() => {})
-      activeLocalProxy = null
-    }
-    void startLocalSdkProxy(sdkManager)
-      .then((handle) => {
-        if (isShuttingDown) {
-          void handle.close().catch(() => {})
-          return
-        }
-        activeLocalProxy = handle
-      })
-      .catch(() => {})
-  }
+  const configDir = extras.configDir || DEFAULT_CONFIG_DIR
+  const bridgeHandleDir = extras.bridgeHandleDir === undefined ? configDir : extras.bridgeHandleDir
+  // Credentials live in Orca's encrypted secrets (`secrets:own`), never in a file.
+  const manager: SdkManagerLike = sdkManager || new SdkSessionManager({ secrets: orca.secrets, log: (m) => orca.log(m) })
 
   let lastConnected = false
   let lastEngine: 'sdk' | 'gba' | 'none' = 'none'
+  // Authorization links this worker handed to the panel and that are still
+  // pending; sdk.openLoginUrl opens one of these and nothing else.
+  const pendingLoginUrls = new Set<string>()
   let lastUnreadCount = 0
   let cachedSelfPluginKey: string | null = null
   let botNameById = new Map<string, string>()
@@ -398,16 +439,42 @@ export function registerWorkerHandlers(
   }
 
   // Record the exact installed path of mcp-server.mjs so the portable MCP launcher works on any OS/install path
-  void (async () => {
-    try {
-      const mcpPath = fileURLToPath(new URL('./mcp-server.mjs', import.meta.url))
-      if (existsSync(mcpPath)) {
-        const dir = join(homedir(), '.config', 'orca-grok-bot-sdk')
-        await mkdir(dir, { recursive: true, mode: 0o700 })
-        await writeFile(join(dir, 'mcp-entry.json'), JSON.stringify({ path: mcpPath }) + '\n', 'utf8')
+  if (extras.writeMcpPointer !== false) {
+    void (async () => {
+      try {
+        const mcpPath = fileURLToPath(new URL('./mcp-server.mjs', import.meta.url))
+        if (existsSync(mcpPath)) {
+          await mkdir(configDir, { recursive: true, mode: 0o700 })
+          await writeFile(join(configDir, 'mcp-entry.json'), JSON.stringify({ path: mcpPath }) + '\n', 'utf8')
+        }
+      } catch {
+        // ignore in restricted environments
       }
-    } catch {
-      // ignore in restricted environments
+    })()
+  }
+
+  // The local SDK bridge: the stdio MCP server (another process) calls the
+  // SDK through this worker, so the OAuth token stays in memory here. The
+  // handle file carries a per-run random token only; it is removed on stop.
+  const previousBridge = activeBridge
+  activeBridge = null
+  bridgeStarting = (async () => {
+    if (previousBridge) await previousBridge.close().catch(() => {})
+    if (!bridgeHandleDir || isShuttingDown) return
+    try {
+      const bridge = await startSdkBridge({
+        handleDir: bridgeHandleDir,
+        getClient: () => manager.getClient(),
+        log: (m) => orca.log(m),
+      })
+      if (isShuttingDown) {
+        await bridge.close().catch(() => {})
+        return
+      }
+      activeBridge = bridge
+      orca.log(`sdk bridge: listening on 127.0.0.1:${bridge.port} for the grok-bot MCP server`)
+    } catch (err: any) {
+      orca.log(`sdk bridge: could not start (${err?.message || err}); the MCP server falls back to Grok Bot Anywhere`)
     }
   })()
 
@@ -416,23 +483,23 @@ export function registerWorkerHandlers(
       if (!lastConnected) {
         await orca.host.call('statusBar.update', {
           id: STATUS_BAR_ID,
-          text: 'Grok Bot (离线)',
+          text: `${STATUS_BAR_LABEL} · 离线`,
           tone: 'warning',
-          tooltip: 'Grok Bot 未连接，点击打开面板登录',
+          tooltip: '非官方 Grok Bot 插件未连接，点击打开面板登录',
         })
       } else if (lastUnreadCount > 0) {
         await orca.host.call('statusBar.update', {
           id: STATUS_BAR_ID,
-          text: `Grok Bot · ${lastUnreadCount} 新回复`,
+          text: `${STATUS_BAR_LABEL} · ${lastUnreadCount} 新回复`,
           tone: 'accent',
           tooltip: '点击查看云端 Grok Bot 新回复 (Cmd+Shift+G)',
         })
       } else {
         await orca.host.call('statusBar.update', {
           id: STATUS_BAR_ID,
-          text: 'Grok Bot',
+          text: STATUS_BAR_LABEL,
           tone: 'neutral',
-          tooltip: '打开 Grok Bot 面板 (Cmd+Shift+G)',
+          tooltip: '打开非官方 Grok Bot 面板 (Cmd+Shift+G)',
         })
       }
     } catch {
@@ -554,7 +621,7 @@ export function registerWorkerHandlers(
     const cachedPinned = await readPinnedMeta()
 
     const [sdkClient, gbaStatusRes] = await Promise.all([
-      sdkManager.getClient(),
+      manager.getClient(),
       runner(['status', '--json'], 2500).catch(() => ({ ok: false as const })),
     ])
 
@@ -641,7 +708,7 @@ export function registerWorkerHandlers(
         }
       } catch (err: any) {
         orca.log(`SDK bootstrap failed (${err?.code || err?.message}), falling back to GBA`)
-        sdkManager.invalidate()
+        manager.invalidate()
       }
     }
 
@@ -817,7 +884,7 @@ export function registerWorkerHandlers(
 
   // Keep status bar accurate when worker starts (check SDK first, then GBA)
   void (async () => {
-    const sdk = await sdkManager.getClient().catch(() => null)
+    const sdk = await manager.getClient().catch(() => null)
     if (sdk) {
       lastConnected = true
       lastEngine = 'sdk'
@@ -831,11 +898,40 @@ export function registerWorkerHandlers(
   })()
 
   orca.panels.handle('sdk.loginStart', async () => {
-    return sdkManager.startBrowserLogin((ok, error) => {
+    let flow: { loginUrl: string } | null = null
+    flow = manager.startBrowserLogin((ok, error) => {
+      if (flow) pendingLoginUrls.delete(flow.loginUrl)
+      orca.log(ok ? 'sdk login: authorized, credentials stored in Orca secrets' : `sdk login: not completed (${error || 'unknown'})`)
       if (!isShuttingDown) {
         orca.panels.post('sdk.authChanged', { authenticated: ok, error })
       }
     })
+    if (isSdkLoginUrl(flow.loginUrl)) {
+      pendingLoginUrls.add(flow.loginUrl)
+      if (pendingLoginUrls.size > 8) pendingLoginUrls.delete(pendingLoginUrls.values().next().value as string)
+    }
+    orca.log('sdk login: authorization link created; the panel now asks Orca to open cursor.com in the browser')
+    return flow
+  })
+
+  // Fallback when Orca's own "open cursor.com?" prompt was cancelled, could not
+  // be shown, or the browser did not appear: open the authorization link with
+  // the OS default browser. Only a link this worker generated for a login that
+  // is still pending qualifies, and it must still have the exact login shape.
+  orca.panels.handle('sdk.openLoginUrl', async ({ url }) => {
+    if (typeof url !== 'string' || !pendingLoginUrls.has(url) || !isSdkLoginUrl(url)) {
+      orca.log(`sdk login: refused to open a URL that is not a pending authorization link (${String(url).slice(0, 80)})`)
+      return { ok: false as const, error: '只允许打开本次登录生成的 cursor.com 授权链接' }
+    }
+    try {
+      await openUrl(String(url))
+      orca.log('sdk login: authorization link opened with the system browser')
+      return { ok: true as const }
+    } catch (err: any) {
+      const error = err?.message || String(err)
+      orca.log(`sdk login: system browser failed to open the link: ${error}`)
+      return { ok: false as const, error }
+    }
   })
 
   orca.panels.handle('gba.bootstrap', async () => buildBootstrap())
@@ -1050,9 +1146,8 @@ export function registerWorkerHandlers(
   })
 
   orca.panels.handle('orca.openWorkbench', async (input) => {
-    const dir = join(homedir(), '.config', 'orca-grok-bot-sdk')
-    const filePath = join(dir, 'workbench.grokchat')
-    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const filePath = join(configDir, 'workbench.grokchat')
+    await mkdir(configDir, { recursive: true, mode: 0o700 })
     const payload = {
       type: 'grok-bot-workbench',
       version: 1,
@@ -1069,7 +1164,7 @@ export function registerWorkerHandlers(
 
   orca.panels.handle('gba.history', async ({ accountId, botId, sessionId, limit, beforeSeq }) => {
     const maxItems = Math.min(Math.max(Number(limit) || 50, 1), 100)
-    const sdkClient = await sdkManager.getClient()
+    const sdkClient = await manager.getClient()
     if (sdkClient && botId) {
       try {
         const sid = sessionId ?? botSessionById.get(botId) ?? ''
@@ -1134,7 +1229,7 @@ export function registerWorkerHandlers(
     sessionId?: string
   ): Promise<{ receipt: GrokReceipt; engine: 'sdk' | 'gba' }> {
     const useGba = compose || files.length > 0
-    const sdkClient = !useGba ? await sdkManager.getClient() : null
+    const sdkClient = !useGba ? await manager.getClient() : null
 
     if (sdkClient) {
       const sid = sessionId ?? botSessionById.get(botId) ?? ''
@@ -1222,7 +1317,7 @@ export function registerWorkerHandlers(
         startBackgroundWait(receipt.id)
       }
       // Also keep SDK SSE live push active after GBA attachment sends so delayed cloud image-reading replies push instantly
-      const liveSdk = await sdkManager.getClient().catch(() => null)
+      const liveSdk = await manager.getClient().catch(() => null)
       if (liveSdk) {
         const sid = sessionId ?? botSessionById.get(botId) ?? ''
         ensureSdkWatch(liveSdk, botId, sid)
@@ -1670,16 +1765,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   registerWorkerHandlers(orca)
 }
 
-export function deactivate(): void {
+export async function deactivate(): Promise<void> {
   isShuttingDown = true
   activeWaits.clear()
   for (const ctrl of activeWatchControllers.values()) ctrl.abort()
   activeWatchControllers.clear()
   for (const t of activeTimers) clearTimeout(t)
   activeTimers.clear()
-  if (activeLocalProxy) {
-    const handle = activeLocalProxy
-    activeLocalProxy = null
-    void handle.close().catch(() => {})
-  }
+  if (bridgeStarting) await bridgeStarting.catch(() => {})
+  bridgeStarting = null
+  const bridge = activeBridge
+  activeBridge = null
+  if (bridge) await bridge.close().catch(() => {})
 }

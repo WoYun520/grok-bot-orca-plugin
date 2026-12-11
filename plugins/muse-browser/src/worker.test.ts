@@ -1,11 +1,16 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { cleanMuseText, type MuseBridge } from './muse-bridge.mjs'
 import { createMcpHandler } from './mcp-server.mjs'
-import { isSafeDirectOpenExtension, registerWorkerHandlers, type OrcaCliRunner } from './worker'
+import { registerWorkerHandlers, type OrcaCliRunner } from './worker'
+
+// Tests never write into ~/.config/orca-muse-browser: the workbench file goes to a throw-away folder.
+const TEST_CONFIG_DIR = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'muse-browser-test-'))
+process.on('exit', () => rmSync(TEST_CONFIG_DIR, { recursive: true, force: true }))
 
 function createFakeBridge(): MuseBridge {
   const sessions = [
@@ -176,6 +181,34 @@ test('muse.startLogin triggers loginComplete panel event and notification after 
   assert.equal(host.callsOf('notifications.show').length, 1)
 })
 
+test('muse.startLogin reports a failed login window to the panel and the log instead of waiting silently', async () => {
+  const host = mockHost({
+    results: {
+      'statusBar.update': { ok: true },
+      'notifications.show': { delivered: true },
+    },
+  })
+  const bridge = createFakeBridge()
+  bridge.startLogin = async (opts) => {
+    opts?.onLoginFailed?.('登录页 auth.muse.ai 打不开（ERR_CONNECTION_CLOSED）')
+    return { ok: true }
+  }
+  const mod = {
+    default(orca: OrcaWorkerApi) {
+      registerWorkerHandlers(orca, { bridge, writeMcpPointer: false })
+    },
+  }
+  const worker = await mountWorker(mod, { host })
+  const res: any = await worker.request('muse.startLogin', {})
+  assert.equal(res.ok, true)
+  const failed = worker.posts.find((p) => p.event === 'muse.loginFailed')
+  assert.ok(failed, 'panel is told the login failed')
+  assert.match(String((failed!.payload as any).error), /auth\.muse\.ai/)
+  assert.equal(worker.posts.some((p) => p.event === 'muse.loginComplete'), false)
+  assert.equal(host.callsOf('notifications.show').length, 1)
+  assert.ok(worker.logs.some((l) => /login: not completed/.test(String(l))), 'orca plugin logs shows why')
+})
+
 test('muse.openWorkbench and muse.dispatch route to terminal or new Orca chat', async () => {
   const cliCalls: string[][] = []
   const orcaCli: OrcaCliRunner = async (args) => {
@@ -196,7 +229,7 @@ test('muse.openWorkbench and muse.dispatch route to terminal or new Orca chat', 
   })
   const mod = {
     default(orca: OrcaWorkerApi) {
-      registerWorkerHandlers(orca, { bridge: createFakeBridge(), orcaCli, writeMcpPointer: false })
+      registerWorkerHandlers(orca, { bridge: createFakeBridge(), orcaCli, writeMcpPointer: false, configDir: TEST_CONFIG_DIR })
     },
   }
   const worker = await mountWorker(mod, { host })
@@ -218,7 +251,7 @@ test('muse.openWorkbench and muse.dispatch route to terminal or new Orca chat', 
 })
 
 test('MCP handler exposes muse_status, muse_list_chats, muse_read_chat, and muse_ask cleanly', async () => {
-  const handle = createMcpHandler(createFakeBridge(), { disableMirasimMirror: true })
+  const handle = createMcpHandler(createFakeBridge())
 
   const st: any = await handle('muse_status', {})
   assert.equal(st.isError, false)
@@ -240,7 +273,7 @@ test('muse.prepareMedia and muse.readMediaChunk stream cached video in 36KB chun
   const host = mockHost({ results: { 'statusBar.update': { ok: true } } })
   const mod = {
     default(orca: OrcaWorkerApi) {
-      registerWorkerHandlers(orca, { bridge: createFakeBridge(), writeMcpPointer: false })
+      registerWorkerHandlers(orca, { bridge: createFakeBridge(), writeMcpPointer: false, mediaCacheDir: join(TEST_CONFIG_DIR, 'media-cache') })
     },
   }
   const worker = await mountWorker(mod, { host })
@@ -274,7 +307,7 @@ test('muse.readSandboxFile syncs Markdown and image files cleanly from Muse CVM'
   const host = mockHost({ results: { 'statusBar.update': { ok: true } } })
   const mod = {
     default(orca: OrcaWorkerApi) {
-      registerWorkerHandlers(orca, { bridge: createFakeBridge(), writeMcpPointer: false })
+      registerWorkerHandlers(orca, { bridge: createFakeBridge(), writeMcpPointer: false, mediaCacheDir: join(TEST_CONFIG_DIR, 'media-cache') })
     },
   }
   const worker = await mountWorker(mod, { host })
@@ -307,43 +340,40 @@ test('muse.sync returns lightweight live sessions and current messages for auto-
   assert.equal(syncRes.transcriptStale, false)
 })
 
-test('v0.7.0: muse_read_file confines downloads to dedicated directory and blocks arbitrary savePath/traversal; open allowlist blocks scripts', async () => {
-  const dlDir = await mkdtemp(join(tmpdir(), 'muse-dl-test-'))
-  try {
-    const handle = createMcpHandler(createFakeBridge() as any, { disableMirasimMirror: true, downloadDir: dlDir })
-
-    const blockedSavePath: any = await handle('muse_read_file', {
-      sandboxPath: 'sandbox://workspace/demo/prompt.md',
-      savePath: '/tmp/evil.sh',
-    })
-    assert.equal(blockedSavePath.isError, true)
-
-    const blockedTraversal: any = await handle('muse_read_file', {
-      sandboxPath: 'sandbox://workspace/demo/prompt.md',
-      fileName: '../.zshrc',
-    })
-    assert.equal(blockedTraversal.isError, true)
-
-    const okFile: any = await handle('muse_read_file', {
-      sandboxPath: 'sandbox://workspace/demo/prompt.md',
-      fileName: 'clean-prompt.md',
-    })
-    assert.equal(Boolean(okFile.isError), false)
-    const parsed = JSON.parse(okFile.content[0].text)
-    assert.equal(parsed.ok, true)
-    assert.ok(parsed.savedPath.endsWith('/clean-prompt.md'))
-    assert.ok(parsed.text.includes('详细提示词正文'))
-
-    // Safe open extension allowlist
-    assert.equal(isSafeDirectOpenExtension('/tmp/clip.mp4'), true)
-    assert.equal(isSafeDirectOpenExtension('/tmp/shot.png'), true)
-    assert.equal(isSafeDirectOpenExtension('/tmp/note.md'), true)
-    assert.equal(isSafeDirectOpenExtension('/tmp/doc.pdf'), true)
-    assert.equal(isSafeDirectOpenExtension('/tmp/run.command'), false)
-    assert.equal(isSafeDirectOpenExtension('/tmp/run.sh'), false)
-    assert.equal(isSafeDirectOpenExtension('/tmp/link.webloc'), false)
-    assert.equal(isSafeDirectOpenExtension('/tmp/shell.terminal'), false)
-  } finally {
-    await rm(dlDir, { recursive: true, force: true })
+test('muse.openMediaSystem opens only whitelisted media and reveals or refuses everything else', async () => {
+  const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'muse-open-'))
+  const opened: string[][] = []
+  const host = mockHost({ results: { 'statusBar.update': { ok: true } } })
+  const bridge = createFakeBridge()
+  // readSandboxFile in the fake bridge writes whatever name we ask for; the
+  // worker caches it under MEDIA_CACHE_DIR with the sandbox file's extension.
+  const mod = {
+    default(orca: OrcaWorkerApi) {
+      registerWorkerHandlers(orca, { bridge, writeMcpPointer: false, configDir: dir, mediaCacheDir: join(dir, 'media-cache'), systemOpen: async (args) => { opened.push(args) } })
+    },
   }
+  const worker = await mountWorker(mod, { host })
+  const png: any = await worker.request('muse.readSandboxFile', { sandboxPath: 'sandbox://workspace/out/frame.png', label: 'frame' })
+  assert.equal(png.ok, true)
+  const cmd: any = await worker.request('muse.readSandboxFile', { sandboxPath: 'sandbox://workspace/out/run.command', label: 'script' })
+  assert.equal(cmd.ok, true)
+  if (process.platform === 'darwin') {
+    const r1: any = await worker.request('muse.openMediaSystem', { cacheKey: png.cacheKey, saveToDownloads: false })
+    assert.equal(r1.ok, true)
+    assert.equal(r1.revealed, undefined)
+    assert.equal(opened.length, 1)
+    assert.equal(opened[0].length, 1, 'a .png goes straight to `open <file>`')
+    assert.ok(opened[0][0].endsWith('.png'))
+    const r2: any = await worker.request('muse.openMediaSystem', { cacheKey: cmd.cacheKey, saveToDownloads: false })
+    assert.equal(r2.ok, true)
+    assert.equal(r2.revealed, true)
+    assert.ok(/Finder/.test(r2.reason))
+    assert.deepEqual(opened[1][0], '-R', 'a .command is only revealed in Finder')
+    assert.ok(opened[1][1].endsWith('.command'))
+    assert.ok(worker.logs.some((l) => /revealed instead of opening/.test(String(l))))
+  }
+  const missing: any = await worker.request('muse.openMediaSystem', { cacheKey: 'nope', saveToDownloads: false })
+  assert.equal(missing.ok, false)
+  assert.ok(missing.reason)
+  rmSync(dir, { recursive: true, force: true })
 })

@@ -34,9 +34,12 @@
      - `list_grok_bots` — 搜索与列出全部云端 Grok Bot
      - `ask_grok_bot` — 向指定 Bot 提问并等待回复（支持附本地文件）
      - `draft_grok_bot` — 创建草稿不立即发送
-     - `get_grok_bot_history` — 读取完整云端聊天历史
+     - `get_grok_bot_history` — 读取完整云端聊天历史（支持 `afterSeq` 增量拉取，无新消息时仅返回 ~53 B 极小载荷）
      - `list_grok_bot_files` — 查看 Bot 云端沙盒文件
      - `list_grok_bot_skills` — 查看 Bot 云端已配置技能
+8. **低开销优化与安全加固（`v0.7.0`，吸收自 MIT 社区衍生版 [`ccyet/orca-grok-muse-plugins`](https://github.com/ccyet/orca-grok-muse-plugins)）**
+   - 3 分钟 `keep-alive` HTTP 连接池 + 并行建立 SSE 监听流 + 2 分钟名册缓存，SDK 路径每次调用 **0 子进程**；MCP 默认精简单行 JSON 省上下文 Token。
+   - OAuth 凭证仅存 Orca 加密密钥库（`secrets:own`），MCP 子进程经随机 nonce + HMAC 双向验证回环桥调用，完全不接触凭证文件。
 
 ---
 

@@ -1,34 +1,58 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
-import { GrokBotClient } from './vendor/grok-bot-sdk/sdk.mjs'
+import { createSdkBridgeClient, DEFAULT_BRIDGE_HANDLE_DIR, readBridgeHandle } from './sdk-bridge.mjs'
 
 const execFileAsync = promisify(execFile)
 
 const SERVER_INFO = {
   name: 'grok-bot',
-  version: '0.6.0',
+  version: '0.6.1',
 }
 
-const SDK_PROXY_INFO_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'mcp-proxy.json')
-const SDK_CREDENTIALS_PATH = join(homedir(), '.config', 'orca-grok-bot-sdk', 'credentials.json')
+// Shown when neither engine is usable. The SDK session lives in the plugin
+// worker (Orca's encrypted secrets); this process reaches it through the
+// local bridge the worker starts, so "not logged in" means: open the
+// Grok Bot (Unofficial) panel in Orca and sign in there.
+const SDK_LOGIN_HINT = '请在 Orca 中启用 Grok Bot (Unofficial) 插件并在面板完成浏览器授权（或安装并登录 Grok Bot Anywhere）'
 
+// Tunables (all optional). Defaults favour the lowest steady-state cost.
+const ROSTER_TTL_MS = Number(process.env.GROK_BOT_ROSTER_TTL_MS || 120000)
+const STATUS_TTL_MS = Number(process.env.GROK_BOT_STATUS_TTL_MS || 60000)
+const CLI_RECHECK_MS = Number(process.env.GROK_BOT_CLI_RECHECK_MS || 300000)
+const VERBOSE_DEFAULT = process.env.GROK_BOT_MCP_VERBOSE === '1'
+const DEFAULT_MAX_CHARS = Number(process.env.GROK_BOT_MAX_TEXT_CHARS || 4000)
+
+let cliResolved = null
+let cliResolvedAt = 0
 function resolveGrokBotCommand() {
+  const now = Date.now()
+  if (cliResolved && now - cliResolvedAt < CLI_RECHECK_MS) return cliResolved
+  cliResolvedAt = now
+  const envCli = process.env.GROK_BOT_CLI
+  if (envCli && existsSync(envCli)) return (cliResolved = { bin: envCli, prefixArgs: [], available: true })
   const localBin = join(homedir(), '.local', 'bin', 'grok-bot')
-  if (existsSync(localBin)) return { bin: localBin, prefixArgs: [] }
+  if (existsSync(localBin)) return (cliResolved = { bin: localBin, prefixArgs: [], available: true })
   const bundledScript =
     '/Applications/Grok Bot Anywhere.app/Contents/Resources/grok-bot-skill/grok-bot/bin/gba.mjs'
-  if (existsSync(bundledScript)) return { bin: process.execPath, prefixArgs: [bundledScript] }
-  return { bin: 'grok-bot', prefixArgs: [] }
+  if (existsSync(bundledScript)) return (cliResolved = { bin: process.execPath, prefixArgs: [bundledScript], available: true })
+  // Last resort: a `grok-bot` on PATH. Checked once, so a missing CLI never
+  // costs a failed spawn on every tool call.
+  const onPath = (process.env.PATH || '').split(delimiter).some((d) => d && existsSync(join(d, 'grok-bot')))
+  return (cliResolved = { bin: 'grok-bot', prefixArgs: [], available: onPath })
+}
+
+export function isCliAvailable() {
+  return resolveGrokBotCommand().available
 }
 
 export async function defaultCliRunner(args, timeoutMs = 60000) {
-  const { bin, prefixArgs } = resolveGrokBotCommand()
+  const { bin, prefixArgs, available } = resolveGrokBotCommand()
+  if (!available) return { ok: false, code: 'APP_NOT_RUNNING', unavailable: true }
   try {
     const { stdout } = await execFileAsync(bin, [...prefixArgs, ...args], {
       timeout: timeoutMs,
@@ -54,86 +78,46 @@ export async function defaultCliRunner(args, timeoutMs = 60000) {
   }
 }
 
-let cachedSdkMtime = 0
-let cachedSdkClient = null
+// The SDK engine: a client that forwards every call to the plugin worker over
+// the local, token-authenticated bridge. No OAuth token is read or stored by
+// this process. Rechecked at most every 5 s (the handle rarely changes); a
+// bridge that vanished or rotated its token drops the cache at once.
+let bridgeState = null // { handle, client, loggedIn, checkedAt }
+let bridgeUnavailableReason = ''
 
-function createProxySdkClient(port, token) {
-  const endpoint = `http://127.0.0.1:${port}/rpc`
-  async function invoke(method, args) {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ method, args }),
-      signal: AbortSignal.timeout(30000),
-    })
-    const data = await res.json().catch(() => null)
-    if (!res.ok || !data?.ok) {
-      throw new Error(data?.error || `SDK_PROXY_HTTP_${res.status}`)
-    }
-    return data.result
+function dropBridge() {
+  if (bridgeState?.client) bridgeState.client.close()
+  bridgeState = null
+}
+
+export async function defaultSdkLoader({ handleDir = DEFAULT_BRIDGE_HANDLE_DIR, recheckMs = 5000 } = {}) {
+  const now = Date.now()
+  if (bridgeState && now - bridgeState.checkedAt < recheckMs) return bridgeState.loggedIn ? bridgeState.client : null
+  const handle = await readBridgeHandle(handleDir)
+  if (!handle) {
+    dropBridge()
+    bridgeUnavailableReason = 'plugin worker not running'
+    return null
   }
-  return {
-    listBots: () => invoke('listBots', []),
-    listAgentStatuses: (agentIds) => invoke('listAgentStatuses', agentIds ? [agentIds] : []),
-    listTranscript: (options) => invoke('listTranscript', [options]),
-    sendMessage: (options) => invoke('sendMessage', [options]),
-    listFiles: (options) => invoke('listFiles', [options]),
-    listSkills: (options) => invoke('listSkills', [options]),
+  if (!bridgeState || bridgeState.handle.port !== handle.port || bridgeState.handle.token !== handle.token) {
+    dropBridge()
+    bridgeState = { handle, client: createSdkBridgeClient(handle), loggedIn: false, checkedAt: 0 }
+  }
+  try {
+    const status = await bridgeState.client.status()
+    bridgeState.loggedIn = Boolean(status?.loggedIn)
+    bridgeState.checkedAt = now
+    bridgeUnavailableReason = bridgeState.loggedIn ? '' : 'SDK not logged in'
+    return bridgeState.loggedIn ? bridgeState.client : null
+  } catch (err) {
+    dropBridge()
+    bridgeUnavailableReason = err?.code === 'BRIDGE_UNAUTHORIZED' ? 'bridge token rotated' : 'bridge unreachable'
+    return null
   }
 }
 
-export async function defaultSdkLoader(credsPath = SDK_CREDENTIALS_PATH, proxyInfoPath = SDK_PROXY_INFO_PATH) {
-  // 1. Prefer authenticated loopback proxy exposed by the Orca worker (keeps OAuth tokens inside secrets:own)
-  if (proxyInfoPath && existsSync(proxyInfoPath)) {
-    try {
-      const info = JSON.parse(await readFile(proxyInfoPath, 'utf8'))
-      if (info && typeof info.port === 'number' && info.port > 0 && typeof info.token === 'string' && info.token.length >= 32) {
-        const proxyClient = createProxySdkClient(info.port, info.token)
-        // Quick liveness probe via listBots is deferred or verified cleanly; check TCP/HTTP alive if pid is alive
-        let pidAlive = true
-        if (typeof info.pid === 'number' && info.pid > 0) {
-          try { process.kill(info.pid, 0) } catch { pidAlive = false }
-        }
-        if (pidAlive) return proxyClient
-      }
-    } catch {
-      // fall through to env / optional creds file
-    }
-  }
-
-  // 2. Explicit environment token (e.g., standalone CI or Mirasim env)
-  if (typeof process.env.GROK_BOT_ACCESS_TOKEN === 'string' && process.env.GROK_BOT_ACCESS_TOKEN.trim()) {
-    const rawEnv = process.env.GROK_BOT_ACCESS_TOKEN.trim()
-    try {
-      const parsed = JSON.parse(rawEnv)
-      if (parsed?.accessToken) {
-        const opts = { accessToken: parsed.accessToken }
-        if (typeof parsed.selectedTeamId === 'number') opts.teamId = parsed.selectedTeamId
-        return new GrokBotClient(opts)
-      }
-    } catch {
-      return new GrokBotClient({ accessToken: rawEnv })
-    }
-  }
-
-  // 3. Optional user-opted standalone credentials file (only created if user passes --write-mcp-creds)
-  if (!existsSync(credsPath)) return null
-  try {
-    const st = await stat(credsPath)
-    if (cachedSdkClient && st.mtimeMs === cachedSdkMtime) return cachedSdkClient
-    const raw = JSON.parse(await readFile(credsPath, 'utf8'))
-    if (!raw?.accessToken) return null
-    const opts = { accessToken: raw.accessToken }
-    if (typeof raw.selectedTeamId === 'number') opts.teamId = raw.selectedTeamId
-    cachedSdkClient = new GrokBotClient(opts)
-    cachedSdkMtime = st.mtimeMs
-    return cachedSdkClient
-  } catch {
-    return null
-  }
+export function sdkUnavailableReason() {
+  return bridgeUnavailableReason
 }
 
 function delay(ms) {
@@ -176,148 +160,144 @@ function extractBodyText(body) {
   return String(body.content || body.text || body.message?.content || '')
 }
 
+function clip(text, maxChars) {
+  const s = String(text ?? '')
+  if (!maxChars || s.length <= maxChars) return s
+  return `${s.slice(0, maxChars)}…[+${s.length - maxChars} chars]`
+}
+
+// Compact by default: one line, no redundant fields. `verbose:true` restores
+// the pretty, fully-populated v0.5 shape for humans or debugging.
+function textResult(obj, verbose) {
+  return { content: [{ type: 'text', text: verbose ? JSON.stringify(obj, null, 2) : JSON.stringify(obj) }] }
+}
+
+const VERBOSE_PROP = { type: 'boolean', description: 'Full fields, pretty JSON.' }
+const MAXCHARS_PROP = { type: 'number', description: `Clip texts to N chars (default ${DEFAULT_MAX_CHARS}).` }
+
 export const TOOLS = [
   {
     name: 'list_grok_bots',
-    description:
-      'List all cloud Grok Bots available (via direct grok-bot-sdk with GBA fallback). Use this to find a bot name or ID before asking it.',
+    description: 'List cloud Grok Bots (id, name, desc). Cached 2 min; refresh:true to bypass.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Optional keyword filter matching bot name or description.' },
-        pinnedOnly: { type: 'boolean', description: 'If true, return only pinned/main bots.' },
+        query: { type: 'string', description: 'Keyword filter.' },
+        pinnedOnly: { type: 'boolean', description: 'Only pinned/main bots.' },
+        refresh: { type: 'boolean', description: 'Bypass cache.' },
+        verbose: VERBOSE_PROP,
       },
     },
   },
   {
     name: 'ask_grok_bot',
-    description:
-      'Send a message (and optional local file attachments) to a cloud Grok Bot and wait for its reply. Uses direct grok-bot-sdk for text and GBA for local files.',
+    description: 'Send a message to a cloud Grok Bot and wait for its reply.',
     inputSchema: {
       type: 'object',
       required: ['bot', 'message'],
       properties: {
-        bot: { type: 'string', description: 'Exact cloud Grok Bot ID or bot name (e.g. "Design Assistant", "Research Bot").' },
-        message: { type: 'string', description: 'Message text to send to the cloud Grok Bot.' },
-        files: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Optional absolute file paths on this machine to attach.',
-        },
-        accountId: { type: 'string', description: 'Optional account ID when multiple accounts exist.' },
-        timeoutSec: {
-          type: 'number',
-          description: 'Max seconds to wait for reply (default 90, max 180).',
-        },
+        bot: { type: 'string', description: 'Bot id or name.' },
+        message: { type: 'string', description: 'Message text.' },
+        files: { type: 'array', items: { type: 'string' }, description: 'Absolute local paths to attach.' },
+        accountId: { type: 'string', description: 'Account id.' },
+        timeoutSec: { type: 'number', description: 'Wait seconds (default 90, max 180).' },
+        maxChars: MAXCHARS_PROP,
+        verbose: VERBOSE_PROP,
       },
     },
   },
   {
     name: 'draft_grok_bot',
-    description: 'Create a draft in Grok Bot Anywhere without sending it immediately.',
+    description: 'Create a draft in Grok Bot Anywhere without sending.',
     inputSchema: {
       type: 'object',
       required: ['bot', 'message'],
       properties: {
-        bot: { type: 'string', description: 'Exact cloud Grok Bot ID or bot name.' },
+        bot: { type: 'string', description: 'Bot id or name.' },
         message: { type: 'string', description: 'Draft text.' },
-        files: { type: 'array', items: { type: 'string' }, description: 'Optional absolute file paths.' },
-        accountId: { type: 'string', description: 'Optional account ID.' },
+        files: { type: 'array', items: { type: 'string' }, description: 'Absolute local paths.' },
+        accountId: { type: 'string', description: 'Account id.' },
       },
     },
   },
   {
     name: 'get_grok_bot_history',
-    description: 'Read full cloud chat history (across mobile, desktop app, and Orca) for a Grok Bot.',
+    description: 'Recent transcript [{seq, role, text}], oldest first; afterSeq returns only newer entries.',
     inputSchema: {
       type: 'object',
       properties: {
-        bot: { type: 'string', description: 'Bot ID or name (recommended for full cloud transcript).' },
-        limit: { type: 'number', description: 'Number of recent entries to return (default 20, max 50).' },
-        accountId: { type: 'string', description: 'Optional account ID.' },
+        bot: { type: 'string', description: 'Bot id or name.' },
+        limit: { type: 'number', description: 'Default 20, max 50.' },
+        afterSeq: { type: 'string', description: 'Only entries with seq > this.' },
+        accountId: { type: 'string', description: 'Account id.' },
+        maxChars: MAXCHARS_PROP,
+        verbose: VERBOSE_PROP,
       },
     },
   },
   {
     name: 'list_grok_bot_files',
-    description: 'List cloud sandbox files stored inside a Grok Bot (requires SDK login).',
+    description: 'List cloud sandbox files of a bot (SDK login required).',
     inputSchema: {
       type: 'object',
       required: ['bot'],
       properties: {
-        bot: { type: 'string', description: 'Exact cloud Grok Bot ID or bot name (e.g. "Design Assistant").' },
-        pageToken: { type: 'string', description: 'Optional pagination token.' },
+        bot: { type: 'string', description: 'Bot id or name.' },
+        pageToken: { type: 'string', description: 'Pagination token.' },
+        verbose: VERBOSE_PROP,
       },
     },
   },
   {
     name: 'list_grok_bot_skills',
-    description: 'List skills configured on a cloud Grok Bot (requires SDK login).',
+    description: 'List skills configured on a bot (SDK login required).',
     inputSchema: {
       type: 'object',
       required: ['bot'],
       properties: {
-        bot: { type: 'string', description: 'Exact cloud Grok Bot ID or bot name.' },
+        bot: { type: 'string', description: 'Bot id or name.' },
+        verbose: VERBOSE_PROP,
       },
     },
   },
 ]
 
+function sortBots(bots) {
+  bots.sort((a, b) => {
+    if (a.isMain !== b.isMain) return a.isMain ? -1 : 1
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+    return a.name.localeCompare(b.name, 'zh-CN')
+  })
+  return bots
+}
+
 export function createMcpHandler(
   runner = defaultCliRunner,
   timing = { pollMs: 800 },
-  sdkLoader = defaultSdkLoader
+  sdkLoader = defaultSdkLoader,
+  options = {}
 ) {
-  async function fetchBots(allowLaunch = true) {
-    const [sdk, gbaSt] = await Promise.all([
-      sdkLoader().catch(() => null),
-      runner(['status', '--json'], 2500).catch(() => ({ ok: false })),
-    ])
+  const rosterTtl = options.rosterTtlMs ?? ROSTER_TTL_MS
+  const statusTtl = options.statusTtlMs ?? STATUS_TTL_MS
+  const cliAvailable = options.cliAvailable ?? (runner === defaultCliRunner ? isCliAvailable : () => true)
 
-    const pinnedSet = new Set()
+  // Caches: the roster changes rarely, GBA status (pinned/main ids) even less.
+  let rosterCache = null // { at, bots, defaultAccountId, engine }
+  let rosterInFlight = null
+  let statusCache = null // { at, res }
+
+  async function gbaStatus(timeoutMs) {
+    if (!cliAvailable()) return { ok: false, code: 'APP_NOT_RUNNING', unavailable: true }
+    if (statusCache && Date.now() - statusCache.at < statusTtl) return statusCache.res
+    const res = await runner(['status', '--json'], timeoutMs).catch(() => ({ ok: false }))
+    if (res.ok) statusCache = { at: Date.now(), res }
+    return res
+  }
+
+  function readAccounts(stRes, pinnedSet) {
     let mainId = ''
     let defaultAccountId = ''
-    if (gbaSt.ok && gbaSt.data?.result?.accounts) {
-      for (const row of gbaSt.data.result.accounts) {
-        if (!defaultAccountId && row?.account?.id) defaultAccountId = String(row.account.id)
-        if (row?.runtime?.mainAgentId && !mainId) mainId = String(row.runtime.mainAgentId)
-        if (Array.isArray(row?.runtime?.pinnedAgentIds)) {
-          for (const pid of row.runtime.pinnedAgentIds) pinnedSet.add(String(pid))
-        }
-      }
-    }
-
-    if (sdk) {
-      try {
-        const { bots: rawSdkBots } = await sdk.listBots()
-        const bots = rawSdkBots.map((b) => ({
-          id: b.id,
-          name: b.name || b.id,
-          description: (b.description || '').trim(),
-          accountId: defaultAccountId || 'sdk',
-          sessionId: b.sessionId || '',
-          pinned: pinnedSet.has(b.id),
-          isMain: b.id === mainId,
-        }))
-        bots.sort((a, b) => {
-          if (a.isMain !== b.isMain) return a.isMain ? -1 : 1
-          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-          return a.name.localeCompare(b.name, 'zh-CN')
-        })
-        return { bots, defaultAccountId: defaultAccountId || 'sdk', sdk }
-      } catch {}
-    }
-
-    let stRes = gbaSt
-    if (!stRes.ok && stRes.code === 'APP_NOT_RUNNING' && allowLaunch) {
-      if (await ensureAppRunning(runner)) {
-        stRes = await runner(['status', '--json'], 15000)
-      }
-    }
-    if (!stRes.ok || !stRes.data?.result) {
-      throw new Error(`Grok Bot SDK not logged in and GBA unavailable (${stRes.code || 'APP_NOT_RUNNING'}).`)
-    }
-    const accounts = Array.isArray(stRes.data.result.accounts) ? stRes.data.result.accounts : []
+    const accounts = Array.isArray(stRes?.data?.result?.accounts) ? stRes.data.result.accounts : []
     for (const row of accounts) {
       if (!defaultAccountId && row?.account?.id) defaultAccountId = String(row.account.id)
       if (row?.runtime?.mainAgentId && !mainId) mainId = String(row.runtime.mainAgentId)
@@ -325,39 +305,96 @@ export function createMcpHandler(
         for (const pid of row.runtime.pinnedAgentIds) pinnedSet.add(String(pid))
       }
     }
+    return { mainId, defaultAccountId }
+  }
+
+  async function loadRoster(allowLaunch) {
+    const [sdk, gbaSt] = await Promise.all([sdkLoader().catch(() => null), gbaStatus(2500)])
+    const pinnedSet = new Set()
+    let { mainId, defaultAccountId } = readAccounts(gbaSt.ok ? gbaSt : null, pinnedSet)
+
+    if (sdk) {
+      try {
+        const { bots: rawSdkBots } = await sdk.listBots()
+        const bots = sortBots(
+          rawSdkBots.map((b) => ({
+            id: b.id,
+            name: b.name || b.id,
+            description: (b.description || '').trim(),
+            accountId: defaultAccountId || 'sdk',
+            sessionId: b.sessionId || '',
+            pinned: pinnedSet.has(b.id),
+            isMain: b.id === mainId,
+          }))
+        )
+        return { bots, defaultAccountId: defaultAccountId || 'sdk', sdk, engine: 'sdk' }
+      } catch {}
+    }
+
+    let stRes = gbaSt
+    if (!stRes.ok && stRes.code === 'APP_NOT_RUNNING' && allowLaunch && cliAvailable()) {
+      if (await ensureAppRunning(runner)) {
+        stRes = await runner(['status', '--json'], 15000)
+        if (stRes.ok) statusCache = { at: Date.now(), res: stRes }
+      }
+    }
+    if (!stRes.ok || !stRes.data?.result) {
+      const why = sdkLoader === defaultSdkLoader && sdkUnavailableReason() ? `; SDK bridge: ${sdkUnavailableReason()}` : ''
+      throw new Error(`Grok Bot SDK not logged in and GBA unavailable (${stRes.code || 'APP_NOT_RUNNING'}${why}). ${SDK_LOGIN_HINT}`)
+    }
+    ;({ mainId, defaultAccountId } = readAccounts(stRes, pinnedSet))
 
     const botsRes = await runner(['bots', 'list', '--json'], 20000)
     const rawBots = botsRes.ok && Array.isArray(botsRes.data?.result?.bots) ? botsRes.data.result.bots : []
-    const bots = rawBots.map((b) => {
-      const id = String(b?.id || '')
-      return {
-        id,
-        name: String(b?.name || id),
-        description: String(b?.description || '').trim(),
-        accountId: String(b?.accountId || defaultAccountId),
-        sessionId: String(b?.sessionId || ''),
-        pinned: pinnedSet.has(id),
-        isMain: id === mainId,
-      }
-    })
-    bots.sort((a, b) => {
-      if (a.isMain !== b.isMain) return a.isMain ? -1 : 1
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-      return a.name.localeCompare(b.name, 'zh-CN')
-    })
-    return { bots, defaultAccountId, sdk: null }
+    const bots = sortBots(
+      rawBots.map((b) => {
+        const id = String(b?.id || '')
+        return {
+          id,
+          name: String(b?.name || id),
+          description: String(b?.description || '').trim(),
+          accountId: String(b?.accountId || defaultAccountId),
+          sessionId: String(b?.sessionId || ''),
+          pinned: pinnedSet.has(id),
+          isMain: id === mainId,
+        }
+      })
+    )
+    return { bots, defaultAccountId, sdk: null, engine: 'gba' }
   }
 
-  async function resolveBot(botQuery, explicitAccountId) {
-    const { bots, defaultAccountId, sdk } = await fetchBots(true)
-    const q = String(botQuery || '').trim()
-    if (!q) throw new Error('bot is required')
+  async function fetchBots(allowLaunch = true, { refresh = false } = {}) {
+    if (!refresh && rosterCache && Date.now() - rosterCache.at < rosterTtl) {
+      // Re-resolve the SDK client cheaply (bridge restart, logout) without a
+      // roster RPC. A session that went away drops the roster with it: a stale
+      // client must never keep talking to a port the worker no longer owns.
+      if (rosterCache.engine !== 'sdk') return rosterCache
+      const sdk = await sdkLoader().catch(() => null)
+      // Same worker instance: reuse the roster. A new instance (restarted
+      // worker, new handle) or none at all starts over.
+      if (sdk && (!sdk.handleKey || sdk.handleKey === rosterCache.sdk?.handleKey)) return { ...rosterCache, sdk }
+      rosterCache = null
+    }
+    if (!rosterInFlight) {
+      rosterInFlight = loadRoster(allowLaunch)
+        .then((r) => {
+          rosterCache = { at: Date.now(), ...r }
+          return rosterCache
+        })
+        .finally(() => {
+          rosterInFlight = null
+        })
+    }
+    return rosterInFlight
+  }
+
+  function matchBot(bots, q, explicitAccountId) {
     const byId = bots.find((b) => b.id === q && (!explicitAccountId || b.accountId === explicitAccountId))
-    if (byId) return { target: byId, sdk }
+    if (byId) return { target: byId }
     const exactName = bots.filter(
       (b) => b.name.toLowerCase() === q.toLowerCase() && (!explicitAccountId || b.accountId === explicitAccountId)
     )
-    if (exactName.length === 1) return { target: exactName[0], sdk }
+    if (exactName.length === 1) return { target: exactName[0] }
     if (exactName.length > 1) {
       const choices = exactName
         .map((b) => `- ${b.name} (id: ${b.id}): ${b.description.slice(0, 60)}`)
@@ -365,31 +402,110 @@ export function createMcpHandler(
       throw new Error(`Ambiguous bot name "${q}". Please pass the exact bot id:\n${choices}`)
     }
     const partial = bots.filter((b) => b.name.toLowerCase().includes(q.toLowerCase()))
-    if (partial.length === 1) return { target: partial[0], sdk }
+    if (partial.length === 1) return { target: partial[0] }
     if (partial.length > 1) {
       const choices = partial.slice(0, 8).map((b) => `- ${b.name} (id: ${b.id})`).join('\n')
       throw new Error(`Multiple bots matched "${q}". Please specify one:\n${choices}`)
     }
-    throw new Error(`Bot "${q}" not found (account: ${explicitAccountId || defaultAccountId}). Call list_grok_bots first.`)
+    return null
+  }
+
+  async function resolveBot(botQuery, explicitAccountId) {
+    const q = String(botQuery || '').trim()
+    if (!q) throw new Error('bot is required')
+    let roster = await fetchBots(true)
+    let hit = matchBot(roster.bots, q, explicitAccountId)
+    if (!hit) {
+      // Unknown name: the roster may be stale (a bot created since). One refresh, then give up.
+      roster = await fetchBots(true, { refresh: true })
+      hit = matchBot(roster.bots, q, explicitAccountId)
+    }
+    if (!hit) {
+      throw new Error(`Bot "${q}" not found (account: ${explicitAccountId || roster.defaultAccountId}). Call list_grok_bots first.`)
+    }
+    return { target: hit.target, sdk: roster.sdk }
+  }
+
+  async function askViaSdk(sdk, target, text, timeoutSec) {
+    const sid = target.sessionId || ''
+    const pre = await sdk.listTranscript({ botId: target.id, sessionId: sid, limit: 1 }).catch(() => null)
+    const baseSeq = BigInt(pre?.entries?.[0]?.seq || '0')
+    const deadline = Date.now() + timeoutSec * 1000
+    const collected = []
+
+    // Open the watch stream and send concurrently: the stream is anchored at the
+    // pre-send cursor, so nothing can be missed, and the connect round trip
+    // overlaps the send round trip instead of following it.
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), timeoutSec * 1000)
+    const watcher = (async () => {
+      try {
+        for await (const ev of sdk.watchBot({
+          botId: target.id,
+          sessionId: sid,
+          cursor: pre ? { generation: pre.generation, afterUpdatedSeq: baseSeq.toString() } : undefined,
+          signal: ac.signal,
+        })) {
+          if (ev.type === 'message' && !ev.data.replay && ev.data.text) {
+            collected.push({ id: ev.data.entryId || ev.id, text: ev.data.text })
+            break
+          }
+        }
+      } catch {
+        // Fall back to one transcript read if the stream closed or timed out.
+      }
+    })()
+    let sent
+    try {
+      sent = await sdk.sendMessage({ botId: target.id, sessionId: sid, text })
+    } catch (err) {
+      ac.abort()
+      clearTimeout(timer)
+      throw err
+    }
+    await watcher
+    clearTimeout(timer)
+    ac.abort()
+
+    if (collected.length === 0 && Date.now() < deadline) {
+      const tr = await sdk.listTranscript({ botId: target.id, sessionId: sid, limit: 10 }).catch(() => null)
+      for (const e of (tr?.entries || []).reverse()) {
+        if (BigInt(e.seq || '0') > baseSeq && e.body?.kind === 'send-message') {
+          const t = extractBodyText(e.body).trim()
+          if (t) collected.push({ id: e.entryId || e.seq, text: t })
+        }
+      }
+    }
+    return { sent, collected, timedOut: collected.length === 0 && Date.now() >= deadline }
   }
 
   async function callTool(name, args = {}) {
+    const verbose = args.verbose === true || VERBOSE_DEFAULT
+    const maxChars = Math.max(0, Number(args.maxChars) || DEFAULT_MAX_CHARS)
+
     if (name === 'list_grok_bots') {
-      const { bots, sdk } = await fetchBots(true)
+      const { bots, engine } = await fetchBots(true, { refresh: args.refresh === true })
       const q = String(args.query || '').trim().toLowerCase()
       const filtered = bots.filter((b) => {
         if (args.pinnedOnly && !b.pinned && !b.isMain) return false
         if (!q) return true
         return b.name.toLowerCase().includes(q) || b.description.toLowerCase().includes(q)
       })
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({ engine: sdk ? 'sdk' : 'gba', total: filtered.length, bots: filtered }, null, 2),
-          },
-        ],
-      }
+      if (verbose) return textResult({ engine, total: filtered.length, bots: filtered }, true)
+      return textResult(
+        {
+          engine,
+          total: filtered.length,
+          bots: filtered.map((b) => {
+            const o = { id: b.id, name: b.name }
+            if (b.description) o.desc = clip(b.description, 80)
+            if (b.isMain) o.main = true
+            else if (b.pinned) o.pinned = true
+            return o
+          }),
+        },
+        false
+      )
     }
 
     if (name === 'draft_grok_bot') {
@@ -403,14 +519,7 @@ export function createMcpHandler(
       const res = await runner(cliArgs, 60000)
       if (!res.ok) throw new Error(`Draft failed: ${res.code || 'LOCAL_API_FAILED'}`)
       const receipt = res.data?.result?.receipt || res.data?.result
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({ ok: true, bot: target.name, receiptId: receipt?.id, status: receipt?.status }, null, 2),
-          },
-        ],
-      }
+      return textResult({ ok: true, bot: target.name, receiptId: receipt?.id, status: receipt?.status }, verbose)
     }
 
     if (name === 'ask_grok_bot') {
@@ -418,68 +527,30 @@ export function createMcpHandler(
       const attachFiles = Array.isArray(args.files) ? args.files.filter(Boolean).map(String) : []
       const timeoutSec = Math.min(Math.max(Number(args.timeoutSec) || 90, 5), 180)
 
-      // Use direct SDK for pure text messages (works without GBA running!)
       if (sdk && attachFiles.length === 0) {
-        const sid = target.sessionId || ''
-        const pre = await sdk.listTranscript({ botId: target.id, sessionId: sid, limit: 1 }).catch(() => null)
-        const baseSeq = BigInt(pre?.entries?.[0]?.seq || '0')
-        const sent = await sdk.sendMessage({ botId: target.id, sessionId: sid, text: String(args.message || '') })
-
-        const deadline = Date.now() + timeoutSec * 1000
-        const collected = []
-
-        // Watch SSE stream with timeout
-        const ac = new AbortController()
-        const timer = setTimeout(() => ac.abort(), timeoutSec * 1000)
-        try {
-          for await (const ev of sdk.watchBot({
-            botId: target.id,
-            sessionId: sid,
-            cursor: pre ? { generation: pre.generation, afterUpdatedSeq: baseSeq.toString() } : undefined,
-            signal: ac.signal,
-          })) {
-            if (ev.type === 'message' && !ev.data.replay && ev.data.text) {
-              collected.push({ id: ev.data.entryId || ev.id, text: ev.data.text })
-              break
-            }
-          }
-        } catch {
-          // Fall back to one transcript read if SSE closed/timed out
-        } finally {
-          clearTimeout(timer)
-        }
-
-        if (collected.length === 0 && Date.now() < deadline) {
-          const tr = await sdk.listTranscript({ botId: target.id, sessionId: sid, limit: 10 }).catch(() => null)
-          for (const e of (tr?.entries || []).reverse()) {
-            if (BigInt(e.seq || '0') > baseSeq && e.body?.kind === 'send-message') {
-              const t = extractBodyText(e.body).trim()
-              if (t) collected.push({ id: e.entryId || e.seq, text: t })
-            }
-          }
-        }
-
-        return {
-          content: [
+        const { sent, collected, timedOut } = await askViaSdk(sdk, target, String(args.message || ''), timeoutSec)
+        if (verbose) {
+          return textResult(
             {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  ok: collected.length > 0,
-                  engine: 'sdk',
-                  bot: target.name,
-                  botId: target.id,
-                  messageId: sent.messageId,
-                  delivery: sent.delivery,
-                  replyText: collected.map((r) => r.text).join('\n\n'),
-                  replies: collected,
-                },
-                null,
-                2
-              ),
+              ok: collected.length > 0,
+              engine: 'sdk',
+              bot: target.name,
+              botId: target.id,
+              messageId: sent.messageId,
+              delivery: sent.delivery,
+              replyText: collected.map((r) => r.text).join('\n\n'),
+              replies: collected,
             },
-          ],
+            true
+          )
         }
+        const out = { ok: collected.length > 0, bot: target.name, replyText: clip(collected.map((r) => r.text).join('\n\n'), maxChars) }
+        if (collected.length > 1) out.replies = collected.map((r) => clip(r.text, maxChars))
+        if (!collected.length) {
+          out.timedOut = timedOut
+          out.note = 'Message delivered; no reply within timeout. Use get_grok_bot_history later.'
+        }
+        return textResult(out, false)
       }
 
       // GBA path (for local files or when SDK isn't logged in)
@@ -493,31 +564,30 @@ export function createMcpHandler(
       const receiptId = sent?.id
       if (!receiptId) throw new Error('Send returned no receipt id')
       if (sent?.status === 'unconfirmed') {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  ok: false,
-                  status: 'unconfirmed',
-                  receiptId,
-                  note: 'Delivery unconfirmed; do not auto-retry. Ask the user to verify in Grok Bot Anywhere history.',
-                },
-                null,
-                2
-              ),
-            },
-          ],
-        }
+        return textResult(
+          {
+            ok: false,
+            status: 'unconfirmed',
+            receiptId,
+            note: 'Delivery unconfirmed; do not auto-retry. Ask the user to verify in Grok Bot Anywhere history.',
+          },
+          verbose
+        )
       }
 
       const deadline = Date.now() + timeoutSec * 1000
       let finalReceipt = sent
       let replies = normalizeReplies(sent?.replies)
-
+      // Each poll is a CLI process. Keep the quick cadence for the first
+      // seconds (short replies stay as fast as before), then back off to 4 s:
+      // a 2-minute reply costs ~45 polls instead of ~150.
+      const fastWindowMs = timing.fastWindowMs ?? 10000
+      const maxPollMs = timing.maxPollMs ?? Math.max(timing.pollMs, 4000)
+      const pollStart = Date.now()
+      let pollMs = timing.pollMs
       while (replies.length === 0 && Date.now() < deadline) {
-        await delay(timing.pollMs)
+        await delay(Math.min(pollMs, Math.max(50, deadline - Date.now())))
+        if (Date.now() - pollStart > fastWindowMs) pollMs = Math.min(maxPollMs, Math.round(pollMs * 1.5))
         const getRes = await runner(['inbox', 'get', receiptId, '--json'], 15000)
         if (getRes.ok && getRes.data?.result?.receipt) {
           finalReceipt = getRes.data.result.receipt
@@ -526,32 +596,34 @@ export function createMcpHandler(
         }
       }
 
-      return {
-        content: [
+      if (verbose) {
+        return textResult(
           {
-            type: 'text',
-            text: JSON.stringify(
-              {
-                ok: replies.length > 0,
-                engine: 'gba',
-                bot: target.name,
-                botId: target.id,
-                receiptId,
-                status: finalReceipt?.status || 'sent',
-                timedOut: replies.length === 0 && Date.now() >= deadline,
-                replyText: replies.map((r) => r.text).join('\n\n'),
-                replies,
-              },
-              null,
-              2
-            ),
+            ok: replies.length > 0,
+            engine: 'gba',
+            bot: target.name,
+            botId: target.id,
+            receiptId,
+            status: finalReceipt?.status || 'sent',
+            timedOut: replies.length === 0 && Date.now() >= deadline,
+            replyText: replies.map((r) => r.text).join('\n\n'),
+            replies,
           },
-        ],
+          true
+        )
       }
+      const out = { ok: replies.length > 0, bot: target.name, receiptId, replyText: clip(replies.map((r) => r.text).join('\n\n'), maxChars) }
+      if (replies.length > 1) out.replies = replies.map((r) => clip(r.text, maxChars))
+      if (!replies.length) {
+        out.status = finalReceipt?.status || 'sent'
+        out.timedOut = Date.now() >= deadline
+      }
+      return textResult(out, false)
     }
 
     if (name === 'get_grok_bot_history') {
       const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50)
+      const afterSeq = args.afterSeq !== undefined && args.afterSeq !== null && String(args.afterSeq).trim() !== '' ? BigInt(String(args.afterSeq)) : null
       if (args.bot) {
         const { target, sdk } = await resolveBot(args.bot, args.accountId)
         if (sdk) {
@@ -563,12 +635,14 @@ export function createMcpHandler(
               const role = b.kind === 'message' && b.role === 'user' ? 'user' : b.kind === 'send-message' ? 'assistant' : null
               const text = extractBodyText(b).trim()
               if (!role || !text) return null
-              return { seq: e.seq, entryId: e.entryId, role, text, timestampMs: b.timestampMs ?? null }
+              if (afterSeq !== null && BigInt(e.seq || '0') <= afterSeq) return null
+              if (verbose) return { seq: e.seq, entryId: e.entryId, role, text, timestampMs: b.timestampMs ?? null }
+              return { seq: e.seq, role, text: clip(text, maxChars) }
             })
             .filter(Boolean)
-          return {
-            content: [{ type: 'text', text: JSON.stringify({ engine: 'sdk', bot: target.name, messages }, null, 2) }],
-          }
+          const lastSeq = tr.entries.length ? tr.entries[0].seq : null
+          if (verbose) return textResult({ engine: 'sdk', bot: target.name, messages }, true)
+          return textResult({ bot: target.name, lastSeq, messages }, false)
         }
       }
 
@@ -585,18 +659,12 @@ export function createMcpHandler(
       cliArgs.push('--json')
       const res = await runner(cliArgs, 20000)
       if (!res.ok) throw new Error(`History failed: ${res.code || 'LOCAL_API_FAILED'}`)
-      const receipts = (res.data?.result?.receipts || []).map((r) => ({
-        id: r.id,
-        botId: r.botId,
-        botName: r.botName,
-        text: r.text,
-        status: r.status,
-        createdAt: r.createdAt,
-        replies: normalizeReplies(r.replies),
-      }))
-      return {
-        content: [{ type: 'text', text: JSON.stringify({ engine: 'gba', receipts }, null, 2) }],
-      }
+      const receipts = (res.data?.result?.receipts || []).map((r) =>
+        verbose
+          ? { id: r.id, botId: r.botId, botName: r.botName, text: r.text, status: r.status, createdAt: r.createdAt, replies: normalizeReplies(r.replies) }
+          : { id: r.id, bot: r.botName || r.botId, text: clip(r.text, maxChars), status: r.status, replies: normalizeReplies(r.replies).map((x) => clip(x.text, maxChars)) }
+      )
+      return textResult(verbose ? { engine: 'gba', receipts } : { receipts }, verbose)
     }
 
     if (name === 'list_grok_bot_files') {
@@ -606,18 +674,14 @@ export function createMcpHandler(
         botId: target.id,
         ...(args.pageToken ? { pageToken: String(args.pageToken) } : {}),
       })
-      return {
-        content: [{ type: 'text', text: JSON.stringify({ bot: target.name, botId: target.id, ...res }, null, 2) }],
-      }
+      return textResult({ bot: target.name, botId: target.id, ...res }, verbose)
     }
 
     if (name === 'list_grok_bot_skills') {
       const { target, sdk } = await resolveBot(args.bot, args.accountId)
       if (!sdk) throw new Error('list_grok_bot_skills requires grok-bot-sdk login.')
       const res = await sdk.listAgentSkills(target.id)
-      return {
-        content: [{ type: 'text', text: JSON.stringify({ bot: target.name, botId: target.id, skills: res.skills || [] }, null, 2) }],
-      }
+      return textResult({ bot: target.name, botId: target.id, skills: res.skills || [] }, verbose)
     }
 
     throw new Error(`Unknown tool: ${name}`)
@@ -682,6 +746,11 @@ export function startStdioServer() {
       )
     }
   })
+  // The client went away: never linger (an open watch stream would otherwise
+  // keep this process alive until its timeout).
+  rl.on('close', () => process.exit(0))
+  process.on('SIGTERM', () => process.exit(0))
+  process.on('SIGHUP', () => process.exit(0))
 }
 
 const isMain = process.argv[1] && process.argv[1].endsWith('mcp-server.mjs')

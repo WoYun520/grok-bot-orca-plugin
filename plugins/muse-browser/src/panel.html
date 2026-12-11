@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Muse</title>
+  <title>Muse (Unofficial)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -711,7 +711,7 @@
       <div class="topbar">
         <div class="brand">
           <span class="dot" id="wideDot"></span>
-          <span class="brand-title">Muse</span>
+          <span class="brand-title">Muse <span style="font-weight:400;opacity:.6;font-size:.85em;">非官方</span></span>
           <span class="badge" id="wideCount">0</span>
         </div>
         <div class="actions">
@@ -800,6 +800,7 @@
       const state = {
         connected: false,
         needsLogin: false,
+        loginError: null,
         enginePref: 'auto',
         activeEngine: 'none',
         engineDrawerOpen: false,
@@ -1169,7 +1170,7 @@
         el.wideCount.textContent = String(state.sessions.length);
 
         const cur = getCurrentSession();
-        el.chatTitle.textContent = state.isNewChatDraft ? '新对话' : (cur ? cur.title : 'Muse');
+        el.chatTitle.textContent = state.isNewChatDraft ? '新对话' : (cur ? cur.title : 'Muse（非官方）');
         const engineLabel =
           state.activeEngine === 'headless'
             ? '静默已连 ▾'
@@ -1243,7 +1244,10 @@
               (state.loginInProgress ? '等待你在弹窗里完成登录…' : '🔐 弹窗登录后台静默版') +
               '</button>' +
               '<button class="mini-btn" id="useChromeCtaBtn" style="padding:7px 14px;font-size:12px;width:220px;">🌐 切到日常 Chrome（免重登）</button>' +
-              '</div></div>';
+              '</div>' +
+              (state.loginInProgress ? '<p style="margin-top:10px;font-size:12px;opacity:.75;">登录窗口是一个独立的 Chrome 窗口，可能开在 Orca 后面；完成登录后这里会自动刷新。</p>' : '') +
+              (state.loginError ? '<p id="loginErrorText" style="margin-top:10px;font-size:12px;line-height:1.5;color:#e5484d;white-space:pre-wrap;text-align:left;max-width:360px;">' + esc(state.loginError) + '</p>' : '') +
+              '</div>';
             return;
           }
           el.messages.innerHTML =
@@ -1448,6 +1452,12 @@
       }
 
       let syncTimer = null;
+      // Polling backs off while nothing changes (3.5 s → 15 s); any activity
+      // (a send, focus, history load, a change) snaps it back to 3.5 s.
+      let syncIdleTicks = 0;
+      let syncToken = null;
+      let syncTokenSession = null;
+      function resetSyncBackoff() { syncIdleTicks = 0; }
       function scheduleNextSync(delayMs) {
         clearTimeout(syncTimer);
         if (document.hidden) return;
@@ -1458,7 +1468,7 @@
               ? 6000
               : state.remoteGenerating
                 ? 2200
-                : 3500;
+                : Math.min(15000, Math.round(3500 * Math.pow(1.5, Math.min(syncIdleTicks, 4))));
         syncTimer = setTimeout(() => {
           void syncNow('poll');
         }, ms);
@@ -1473,15 +1483,26 @@
           scheduleNextSync();
           return;
         }
+        if (reason !== 'poll') resetSyncBackoff();
         state.syncInFlight = true;
         try {
           const cur = getCurrentSession();
+          const syncSessionKey = state.isNewChatDraft ? '__new__' : (cur?.sessionId || '__none__');
           const res = await req('muse.sync', {
             sessionId: state.isNewChatDraft ? null : (cur?.sessionId || null),
             isPrimary: state.isNewChatDraft ? false : Boolean(cur?.isPrimary),
+            token: syncTokenSession === syncSessionKey ? syncToken : null,
           }, { timeoutMs: 18000 });
           state.lastSyncAt = Date.now();
           if (!res) return;
+          if (res.unchanged) {
+            syncIdleTicks += 1;
+            state.remoteGenerating = Boolean(res.isGenerating);
+            return;
+          }
+          syncToken = res.token || null;
+          syncTokenSession = syncSessionKey;
+          resetSyncBackoff();
 
           const wasConnected = state.connected;
           const prevEngine = state.activeEngine;
@@ -1567,16 +1588,18 @@
 
       async function triggerLogin() {
         state.loginInProgress = true;
+        state.loginError = null;
         renderMessages(false);
         showToast('正在打开 Muse 登录窗口…');
         const res = await req('muse.startLogin', {}, { timeoutMs: 25000 }).catch((e) => ({ ok: false, error: e?.message }));
         if (!res || !res.ok) {
           state.loginInProgress = false;
-          showToast(res?.error || '打开登录窗口失败');
+          state.loginError = '打开登录窗口失败：' + (res?.error || '未知错误');
+          showToast(state.loginError);
           renderMessages(false);
           return;
         }
-        el.statusHint.textContent = '请在弹出的窗口完成登录，成功后自动切回静默模式…';
+        el.statusHint.textContent = '请在弹出的窗口完成登录（窗口可能在 Orca 后面），成功后自动切回静默模式…';
       }
 
       async function handleSend() {
@@ -1797,7 +1820,7 @@
       el.fileModalOpenBtn.addEventListener('click', async () => {
         if (!state.activeFilePreview?.cacheKey) return;
         const r = await req('muse.openMediaSystem', { cacheKey: state.activeFilePreview.cacheKey, saveToDownloads: false }).catch(() => null);
-        showToast(r && r.ok ? '已用系统默认应用打开' : '打开失败');
+        showToast(r && r.ok ? (r.revealed ? '已在 Finder 中显示：' + (r.reason || '该类型不直接打开') : '已用系统默认应用打开') : '打开失败' + (r && r.reason ? '：' + r.reason : ''));
       });
       el.fileModalSaveBtn.addEventListener('click', async () => {
         if (!state.activeFilePreview?.cacheKey) return;
@@ -1840,7 +1863,7 @@
           const rec = await prepareAndStreamMedia(mediaKey, false);
           if (rec && rec.cacheKey) {
             const r = await req('muse.openMediaSystem', { cacheKey: rec.cacheKey, saveToDownloads: false }).catch(() => null);
-            showToast(r && r.ok ? '已用系统播放器打开' : '打开失败');
+            showToast(r && r.ok ? (r.revealed ? '已在 Finder 中显示：' + (r.reason || '该类型不直接打开') : '已用系统播放器打开') : '打开失败' + (r && r.reason ? '：' + r.reason : ''));
           }
           return;
         }
@@ -1946,8 +1969,17 @@
 
       orca.plugin.on('muse.loginComplete', () => {
         state.loginInProgress = false;
+        state.loginError = null;
         showToast('登录成功！已自动切入后台静默模式');
         void bootstrap(true, null).then(() => scheduleNextSync());
+      });
+
+      orca.plugin.on('muse.loginFailed', (payload) => {
+        state.loginInProgress = false;
+        state.loginError = (payload && payload.error) || '登录未完成';
+        state.needsLogin = true;
+        showToast('Muse 登录未完成：' + state.loginError.slice(0, 60));
+        renderMessages(false);
       });
 
       document.addEventListener('visibilitychange', () => {

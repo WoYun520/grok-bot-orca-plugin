@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { isOriginUrl } from './page-dom.mjs'
 
-const MUSE_ORIGIN = 'https://muse.ai'
+const MUSE_ORIGIN = process.env.MUSE_ORIGIN || 'https://muse.ai'
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms))
@@ -134,7 +135,7 @@ export function createChromeOpenCliBrowser(options = {}) {
     }
     const tabs = extractJsonFromCli(listRes.stdout)
     if (Array.isArray(tabs)) {
-      const museTab = tabs.find((t) => typeof t?.url === 'string' && t.url.startsWith(MUSE_ORIGIN))
+      const museTab = tabs.find((t) => typeof t?.url === 'string' && isOriginUrl(t.url, MUSE_ORIGIN))
       if (museTab && museTab.page) {
         cachedTabId = String(museTab.page)
         cachedUrl = String(museTab.url)
