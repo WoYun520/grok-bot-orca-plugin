@@ -1,5 +1,7 @@
 # Orca & Mirasim Plugin Suite (`orca-mira-plugins`)
 
+![orca-mira-plugins 5 款 AI 工作台插件合集封面](./images/cover.png)
+
 > **一套仓库，双平台通用**：面向 [Orca](https://orca.stably.ai)（自带官方 `orca-catalog.json` v2 目录）与 [Mirasim](https://mirasim.ai)（原生空间应用 + 全局 MCP Server 一键安装）的 **5 款实用 AI 工作台插件合集**。
 >
 > **One monorepo, dual-platform**: **5** practical AI workbench plugins for **Orca** (ships with an official `orca-catalog.json` v2 plugin catalog) and **Mirasim** (native Space Apps + shared global MCP Servers).
