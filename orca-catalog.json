@@ -19,6 +19,63 @@
       ],
       "releases": [
         {
+          "version": "0.7.1",
+          "commit": "ad56e7423087ee156770a8aab697c67dab3be8b8",
+          "contentHash": "8c373bb03066fae16255e641b2a2cc52035d1cfc8323032be4d00b01253991ad",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Grok Bot (Unofficial)",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Grok Bot (Unofficial)"
+            },
+            {
+              "kind": "commands",
+              "name": "打开 Grok Bot 面板 (非官方)"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Shift+G",
+              "detail": "grok-bot.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "Grok Bot 工作台 (非官方)",
+              "detail": ".grokchat"
+            },
+            {
+              "kind": "newFiles",
+              "name": "Grok Bot 工作台 (非官方)",
+              "detail": ".grokchat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Grok Bot (非官方)"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "grok-bot",
+              "detail": "node -e const f=require('fs'),p=require('path'),h=require('os').homedir();const dirs=[p.join(h,'Library','Application Support','orca','plugins'),p.join(h,'.con…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "secrets:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "grokchat"
+          ],
+          "editorFileTypes": [
+            "grokchat"
+          ]
+        },
+        {
           "version": "0.7.0",
           "commit": "958c87710084e91af43923ef6a5dc488a3bf8f43",
           "contentHash": "157856f51d163598b08584d5548b77dea6b2d31bb6529da009c03a0725e3b1cf",
@@ -150,6 +207,59 @@
       ],
       "releases": [
         {
+          "version": "0.3.1",
+          "commit": "ad56e7423087ee156770a8aab697c67dab3be8b8",
+          "contentHash": "635d2ad1f1af787831169cd3970c352632175ff677c699c4687e3c0edcf3d025",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "产物预览台",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "产物预览台"
+            },
+            {
+              "kind": "commands",
+              "name": "打开产物预览台"
+            },
+            {
+              "kind": "events",
+              "name": "workspace.changed"
+            },
+            {
+              "kind": "events",
+              "name": "agent.status.changed"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Alt+A",
+              "detail": "artifact-stage.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "产物预览大屏",
+              "detail": ".artstage"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "产物预览台"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch"
+          ],
+          "fileTypes": [
+            "artstage"
+          ],
+          "editorFileTypes": [
+            "artstage"
+          ]
+        },
+        {
           "version": "0.3.0",
           "commit": "c672886330b046203b7affce689dce4763d9a9c7",
           "contentHash": "aec2dbe9b4f3353d6eb069b12535c61d9ee31ee50d459c8a7e7334b47224f42d",
@@ -219,6 +329,57 @@
         "mcp"
       ],
       "releases": [
+        {
+          "version": "0.8.1",
+          "commit": "ad56e7423087ee156770a8aab697c67dab3be8b8",
+          "contentHash": "dd4baa6fabd5eefaad910b2dbfb68bb7c7c1deae8a032c347d168ca55574e8a6",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Muse (Unofficial)",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Muse (Unofficial)"
+            },
+            {
+              "kind": "commands",
+              "name": "打开 Muse 面板 (非官方)"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Shift+M",
+              "detail": "muse-browser.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "Muse 工作台 (非官方)",
+              "detail": ".musechat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Muse (非官方)"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "muse-browser",
+              "detail": "node -e const f=require('fs'),p=require('path'),h=require('os').homedir();const dirs=[p.join(h,'Library','Application Support','orca','plugins'),p.join(h,'.con…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "musechat"
+          ],
+          "editorFileTypes": [
+            "musechat"
+          ]
+        },
         {
           "version": "0.8.0",
           "commit": "958c87710084e91af43923ef6a5dc488a3bf8f43",
@@ -339,6 +500,53 @@
       ],
       "releases": [
         {
+          "version": "0.2.1",
+          "commit": "ad56e7423087ee156770a8aab697c67dab3be8b8",
+          "contentHash": "52ccbc2123f85a6fbbdd93b8605d4916f28eab38b0b62015a734405b57d8560b",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "空间清理台",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "空间清理台"
+            },
+            {
+              "kind": "commands",
+              "name": "打开空间清理台"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Alt+D",
+              "detail": "disk-cleaner.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "空间清理大屏",
+              "detail": ".diskclean"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "空间清理"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "disk-cleaner",
+              "detail": "node -e Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "diskclean"
+          ],
+          "editorFileTypes": [
+            "diskclean"
+          ]
+        },
+        {
           "version": "0.2.0",
           "commit": "c672886330b046203b7affce689dce4763d9a9c7",
           "contentHash": "c185997256601c7a8c4f683c8e1835c0e7571649526aa74b4cb2738d7dfd7ea4",
@@ -402,6 +610,63 @@
         "mcp"
       ],
       "releases": [
+        {
+          "version": "0.1.1",
+          "commit": "ad56e7423087ee156770a8aab697c67dab3be8b8",
+          "contentHash": "8931010990a7d8c1fec4500cdee574bd0718a4be4c5925a7c25134581c1ea831",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.291",
+          "name": "Weixin Bot (Unofficial)",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Weixin Bot (Unofficial)"
+            },
+            {
+              "kind": "commands",
+              "name": "打开微信 Bot 面板 (非官方)"
+            },
+            {
+              "kind": "keybindings",
+              "name": "Mod+Alt+W",
+              "detail": "weixin-bot.openPanel"
+            },
+            {
+              "kind": "customEditors",
+              "name": "微信 Bot 工作台 (非官方)",
+              "detail": ".wxchat"
+            },
+            {
+              "kind": "newFiles",
+              "name": "微信 Bot 工作台 (非官方)",
+              "detail": ".wxchat"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "微信 Bot (非官方)"
+            },
+            {
+              "kind": "mcpServers",
+              "name": "weixin-bot",
+              "detail": "node -e Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async([fs,os,path,url])=>{const h=os.homedir(),c=[];try{…"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "secrets:own",
+            "workspace:read",
+            "agent:read",
+            "terminal:send",
+            "agent:launch",
+            "notifications:show"
+          ],
+          "fileTypes": [
+            "wxchat"
+          ],
+          "editorFileTypes": [
+            "wxchat"
+          ]
+        },
         {
           "version": "0.1.0",
           "commit": "c672886330b046203b7affce689dce4763d9a9c7",
