@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "artifact-stage",
   "name": "产物预览台",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "在 Orca 右侧边栏与双栏大屏实时预览当前项目与 AI 对话产出的图片、视频、HTML 网页和 Markdown 文档，支持一键在 Finder 打开、另存为与发回对话继续改。",
   "author": {
     "name": "WoYun520",

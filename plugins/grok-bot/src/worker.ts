@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { appendFile, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -89,12 +89,30 @@ function resolveGrokBotCommand(): { bin: string; prefixArgs: string[] } {
   return { bin: 'grok-bot', prefixArgs: [] }
 }
 
-function resolveOrcaBin(): string {
-  if (process.env.ORCA_CLI_COMMAND && existsSync(process.env.ORCA_CLI_COMMAND)) {
-    return process.env.ORCA_CLI_COMMAND
+export function resolveOrcaBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  execPath: string = process.execPath,
+  fileExists: (p: string) => boolean = existsSync,
+): string {
+  if (env.ORCA_CLI_COMMAND && fileExists(env.ORCA_CLI_COMMAND)) {
+    return env.ORCA_CLI_COMMAND
+  }
+  if (platform === 'win32') {
+    const candidates = [
+      join(cwd, 'resources', 'bin', 'orca.exe'),
+      join(dirname(execPath), 'resources', 'bin', 'orca.exe'),
+      env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin', 'orca.exe') : '',
+      env.ProgramFiles ? join(env.ProgramFiles, 'Orca', 'resources', 'bin', 'orca.exe') : '',
+    ].filter(Boolean)
+    for (const p of candidates) {
+      if (fileExists(p)) return p
+    }
+    return 'orca.exe'
   }
   const appBin = '/Applications/Orca.app/Contents/Resources/bin/orca'
-  if (existsSync(appBin)) return appBin
+  if (fileExists(appBin)) return appBin
   return 'orca'
 }
 
@@ -137,8 +155,10 @@ export function defaultOrcaCliRunner(
 ): Promise<CliRunResult> {
   const bin = resolveOrcaBin()
   const timeoutMs = options.timeoutMs ?? 25000
+  const childEnv = { ...process.env }
+  delete childEnv.ELECTRON_RUN_AS_NODE
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv })
     let stdout = ''
     let stderr = ''
     let settled = false

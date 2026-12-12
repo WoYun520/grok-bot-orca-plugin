@@ -72,19 +72,39 @@ export async function resolveSafeWeixinDownloadPath(fileName: string, baseDir: s
 
 export type OrcaCliRunner = (args: string[], timeoutMs?: number) => Promise<{ ok: boolean; data?: any; code?: string }>
 
-function resolveOrcaBin(): string {
-  if (process.env.ORCA_CLI_COMMAND && existsSync(process.env.ORCA_CLI_COMMAND)) {
-    return process.env.ORCA_CLI_COMMAND
+export function resolveOrcaBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  execPath: string = process.execPath,
+  fileExists: (p: string) => boolean = existsSync,
+): string {
+  if (env.ORCA_CLI_COMMAND && fileExists(env.ORCA_CLI_COMMAND)) {
+    return env.ORCA_CLI_COMMAND
+  }
+  if (platform === 'win32') {
+    const candidates = [
+      join(cwd, 'resources', 'bin', 'orca.exe'),
+      join(dirname(execPath), 'resources', 'bin', 'orca.exe'),
+      env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin', 'orca.exe') : '',
+      env.ProgramFiles ? join(env.ProgramFiles, 'Orca', 'resources', 'bin', 'orca.exe') : '',
+    ].filter(Boolean)
+    for (const p of candidates) {
+      if (fileExists(p)) return p
+    }
+    return 'orca.exe'
   }
   const appBin = '/Applications/Orca.app/Contents/Resources/bin/orca'
-  if (existsSync(appBin)) return appBin
+  if (fileExists(appBin)) return appBin
   return 'orca'
 }
 
 export function defaultOrcaCliRunner(args: string[], timeoutMs = 20000): Promise<{ ok: boolean; data?: any; code?: string }> {
   const bin = resolveOrcaBin()
+  const childEnv = { ...process.env }
+  delete childEnv.ELECTRON_RUN_AS_NODE
   return new Promise((resolvePromise) => {
-    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv })
     let stdout = ''
     let settled = false
     const timer = setTimeout(() => {
@@ -305,8 +325,10 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WeixinWorke
     } catch {}
   }
 
+  const botServerMap = new Map<string, string>()
+
   async function listOrcaTargets(): Promise<{
-    bots: { name: string; purpose: string }[]
+    bots: { name: string; purpose: string; server?: string }[]
     workspaces: { id: string; name: string; path: string }[]
   }> {
     const [botsRes, wsRes] = await Promise.all([
@@ -318,36 +340,133 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WeixinWorke
       : Array.isArray(botsRes?.data?.bots)
         ? botsRes.data.bots
         : []
+    botServerMap.clear()
     const bots = rawBots
       .filter((b: any) => b?.name)
-      .map((b: any) => ({ name: String(b.name), purpose: String(b.purpose || '').slice(0, 80) }))
+      .map((b: any) => {
+        const name = String(b.name)
+        const server = String(b?.server?.on || b?.server?.name || '').trim() || undefined
+        if (server) botServerMap.set(name, server)
+        return {
+          name,
+          purpose: String(b.purpose || b.specialty || '').slice(0, 80),
+          ...(server ? { server } : {}),
+        }
+      })
     const workspaces = Array.isArray(wsRes?.workspaces)
       ? wsRes.workspaces.map((w: any) => ({ id: String(w.id), name: String(w.name || w.id), path: String(w.path || '') }))
       : []
     return { bots, workspaces }
   }
 
+  async function deliverToOrcaBot(
+    targetBot: string,
+    text: string,
+    explicitServer?: string,
+  ): Promise<{ ok: boolean; chatId?: string; requestId?: string; server?: string; error?: string }> {
+    const botName = String(targetBot || '').trim()
+    if (!botName) return { ok: false, error: '缺少目标 Bot 名称' }
+    const server = String(explicitServer || botServerMap.get(botName) || '').trim() || undefined
+    const envArgs = server ? ['--environment', server] : []
+
+    const chatsRes = await orcaCli(['bot', 'chats', '--bot', botName, ...envArgs, '--json'], 10000)
+    if (!chatsRes.ok) {
+      return { ok: false, error: chatsRes.code || '读取目标 Bot 会话列表失败' }
+    }
+    const rawChats = Array.isArray(chatsRes?.data?.result?.chats)
+      ? chatsRes.data.result.chats
+      : Array.isArray(chatsRes?.data?.chats)
+        ? chatsRes.data.chats
+        : []
+    const openChats = rawChats.filter((c: any) => c?.id && !c.closed)
+    const homeChat = openChats.find((c: any) => c.home) || openChats[0]
+    if (!homeChat?.id) {
+      return { ok: false, error: `未找到「${botName}」可用的 Home Chat，请先在 Orca 中打开一次该 Bot` }
+    }
+    const chatId = String(homeChat.id)
+    const sendRes = await orcaCli(
+      ['agent', 'send', '--id', `orca_session_id:${chatId}`, '--text', text, ...envArgs, '--json'],
+      15000,
+    )
+    if (!sendRes.ok) {
+      return { ok: false, error: sendRes.code || '派发到 Bot 失败' }
+    }
+    const requestId = String(
+      sendRes?.data?.result?.receipt?.requestId ||
+      sendRes?.data?.result?.requestId ||
+      '',
+    ).trim() || undefined
+    return { ok: true, chatId, requestId, server }
+  }
+
+  async function waitAndRelayBotReply(
+    msg: WeixinChatMessage,
+    client: any,
+    chatId: string,
+    requestId: string,
+    server: string | undefined,
+    dispatchedAt: number,
+  ): Promise<void> {
+    try {
+      const envArgs = server ? ['--environment', server] : []
+      const waitRes = await orcaCli(
+        ['agent', 'wait', '--request-id', requestId, '--timeout', '180', ...envArgs, '--json'],
+        195000,
+      )
+      const outcome = String(waitRes?.data?.result?.outcome || waitRes?.data?.result?.status || '')
+      if (!waitRes.ok && outcome !== 'done') return
+
+      // Skip auto-relay if an outbound reply was already sent to this peer (e.g. via MCP tool).
+      const alreadyReplied = messages.some(
+        (m) => m.direction === 'out' && m.peerId === msg.peerId && m.createdAt > dispatchedAt,
+      )
+      if (alreadyReplied) return
+
+      const readRes = await orcaCli(
+        ['agent', 'read', '--id', `orca_session_id:${chatId}`, '--limit', '10', ...envArgs, '--json'],
+        15000,
+      )
+      if (!readRes.ok) return
+      const entries = Array.isArray(readRes?.data?.result?.entries) ? readRes.data.result.entries : []
+      const lastAssistant = [...entries]
+        .reverse()
+        .find((e: any) => e?.kind === 'message' && e?.role === 'assistant' && String(e?.text || '').trim())
+      const replyText = String(lastAssistant?.text || '').trim()
+      if (!replyText || replyText === 'NO_REPLY') return
+
+      const peerCtx = peers.get(msg.peerId)?.contextToken || msg.contextToken
+      await client.sendText({
+        toUserId: msg.peerId,
+        text: replyText.slice(0, 3800),
+        contextToken: peerCtx,
+      })
+      const outMsg: WeixinChatMessage = {
+        id: `out-relay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        direction: 'out',
+        peerId: msg.peerId,
+        text: replyText.slice(0, 3800),
+        attachments: [],
+        createdAt: Date.now(),
+      }
+      messages.push(outMsg)
+      if (messages.length > 200) messages = messages.slice(-200)
+      const curPeer = peers.get(msg.peerId)
+      if (curPeer) {
+        curPeer.lastText = outMsg.text.slice(0, 80)
+        curPeer.lastAt = outMsg.createdAt
+      }
+      await persistHistory()
+      pushToPanels('wx.newMessages', { peerId: msg.peerId, messages: [outMsg] })
+    } catch {}
+  }
+
   async function handleAutoRouteIfEnabled(msg: WeixinChatMessage, client: any): Promise<void> {
     if (!autoRoute.enabled || !autoRoute.targetBot || !msg.text.trim()) return
     try {
       await client.sendTyping?.({ toUserId: msg.fromUserId || msg.peerId, contextToken: msg.contextToken, status: 1 })
-      const prompt = `[来自微信消息] ${msg.text}`
-      const res = await orcaCli(
-        [
-          'orchestration',
-          'send',
-          '--to',
-          `bot:${autoRoute.targetBot}`,
-          '--type',
-          'handoff',
-          '--subject',
-          `微信指令：${msg.text.slice(0, 40)}`,
-          '--body',
-          prompt,
-          '--json',
-        ],
-        15000
-      )
+      const prompt = `[来自手机微信消息]\n${msg.text}`
+      const dispatchedAt = Date.now()
+      const res = await deliverToOrcaBot(autoRoute.targetBot, prompt)
       if (res.ok) {
         msg.autoDispatchedTo = autoRoute.targetBot
         await client.sendText({
@@ -355,6 +474,9 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WeixinWorke
           text: `已自动转交给 Orca Bot「${autoRoute.targetBot}」处理。`,
           contextToken: msg.contextToken,
         }).catch(() => {})
+        if (res.chatId && res.requestId) {
+          void waitAndRelayBotReply(msg, client, res.chatId, res.requestId, res.server, dispatchedAt)
+        }
       }
     } catch {}
   }
@@ -938,6 +1060,21 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WeixinWorke
       await execFileAsync('open', args, { timeout: 6000 }).catch(() => {})
       return { ok: true }
     }
+    if (process.platform === 'win32') {
+      if (reveal || !isSafeWeixinOpenExtension(p)) {
+        const child = spawn('explorer.exe', [`/select,${p}`], { detached: true, stdio: 'ignore' })
+        child.unref()
+      } else {
+        const child = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', p], { detached: true, stdio: 'ignore' })
+        child.unref()
+      }
+      return { ok: true }
+    }
+    if (process.platform === 'linux') {
+      const target = reveal || !isSafeWeixinOpenExtension(p) ? dirname(p) : p
+      await execFileAsync('xdg-open', [target], { timeout: 6000 }).catch(() => {})
+      return { ok: true }
+    }
     return { ok: false, error: '不支持的系统打开命令' }
   })
 
@@ -968,27 +1105,16 @@ export function registerWorkerHandlers(orca: OrcaWorkerApi, options: WeixinWorke
     }
   })
 
-  orca.panels.handle('wx.dispatchToOrca', async ({ mode, targetBot, workspacePath, text }) => {
+  orca.panels.handle('wx.dispatchToOrca', async ({ mode, targetBot, targetServer, workspacePath, text }) => {
     const clean = String(text || '').trim()
     if (!clean) return { ok: false, error: '内容为空' }
     if (mode === 'bot' && targetBot) {
-      const res = await orcaCli(
-        [
-          'orchestration',
-          'send',
-          '--to',
-          `bot:${targetBot}`,
-          '--type',
-          'handoff',
-          '--subject',
-          `微信转交：${clean.slice(0, 40)}`,
-          '--body',
-          `以下是手机微信发来的指令，请处理：\n\n${clean}`,
-          '--json',
-        ],
-        15000
+      const res = await deliverToOrcaBot(
+        String(targetBot),
+        `以下是手机微信发来的指令，请处理：\n\n${clean}`,
+        targetServer ? String(targetServer) : undefined,
       )
-      return { ok: res.ok, error: res.ok ? undefined : res.code || '派发失败' }
+      return { ok: res.ok, error: res.ok ? undefined : res.error || '派发失败' }
     }
     if (workspacePath) {
       const res = await orcaCli(

@@ -29,12 +29,30 @@ const MAX_TRANSCODE_SOURCE_BYTES = 45 * 1024 * 1024
 
 export type OrcaCliRunner = (args: string[], timeoutMs?: number) => Promise<{ ok: boolean; data?: any; code?: string }>
 
-function resolveOrcaBin(): string {
-  if (process.env.ORCA_CLI_COMMAND && existsSync(process.env.ORCA_CLI_COMMAND)) {
-    return process.env.ORCA_CLI_COMMAND
+export function resolveOrcaBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  execPath: string = process.execPath,
+  fileExists: (p: string) => boolean = existsSync,
+): string {
+  if (env.ORCA_CLI_COMMAND && fileExists(env.ORCA_CLI_COMMAND)) {
+    return env.ORCA_CLI_COMMAND
+  }
+  if (platform === 'win32') {
+    const candidates = [
+      join(cwd, 'resources', 'bin', 'orca.exe'),
+      join(dirname(execPath), 'resources', 'bin', 'orca.exe'),
+      env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin', 'orca.exe') : '',
+      env.ProgramFiles ? join(env.ProgramFiles, 'Orca', 'resources', 'bin', 'orca.exe') : '',
+    ].filter(Boolean)
+    for (const p of candidates) {
+      if (fileExists(p)) return p
+    }
+    return 'orca.exe'
   }
   const appBin = '/Applications/Orca.app/Contents/Resources/bin/orca'
-  if (existsSync(appBin)) return appBin
+  if (fileExists(appBin)) return appBin
   return 'orca'
 }
 
@@ -48,8 +66,10 @@ function resolveBin(name: string): string {
 
 export function defaultOrcaCliRunner(args: string[], timeoutMs = 20000): Promise<{ ok: boolean; data?: any; code?: string }> {
   const bin = resolveOrcaBin()
+  const childEnv = { ...process.env }
+  delete childEnv.ELECTRON_RUN_AS_NODE
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv })
     let stdout = ''
     let settled = false
     const timer = setTimeout(() => {

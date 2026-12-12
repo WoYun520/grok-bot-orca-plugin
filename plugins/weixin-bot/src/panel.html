@@ -220,7 +220,7 @@
         el.routeEnabled.checked = Boolean(state.autoRoute.enabled);
         const bots = state.orcaBots || [];
         el.routeBotSelect.innerHTML = bots.length
-          ? bots.map((b) => '<option value="' + esc(b.name) + '"' + (b.name === state.autoRoute.targetBot ? ' selected' : '') + '>' + esc(b.name) + '</option>').join('')
+          ? bots.map((b) => '<option value="' + esc(b.name) + '"' + (b.name === state.autoRoute.targetBot ? ' selected' : '') + '>' + esc(b.name + (b.server ? ' · ' + b.server : '')) + '</option>').join('')
           : '<option value="">暂无可用 Orca Bot</option>';
       }
 
@@ -296,7 +296,7 @@
                 '</div>' +
                 '<div class="dispatch-panel hidden" id="dp-' + esc(m.id) + '">' +
                 '<div class="row">' +
-                (state.orcaBots.slice(0, 4).map((b) => '<button class="btn mini" data-dispatch-bot="' + esc(b.name) + '" data-msg-id="' + esc(m.id) + '" type="button">交给 ' + esc(b.name) + '</button>').join('')) +
+                (state.orcaBots.slice(0, 4).map((b) => '<button class="btn mini" data-dispatch-bot="' + esc(b.name) + '" data-dispatch-server="' + esc(b.server || '') + '" data-msg-id="' + esc(m.id) + '" type="button">交给 ' + esc(b.name) + '</button>').join('')) +
                 '</div>' +
                 (state.workspaces.length
                   ? '<div class="row">' + state.workspaces.slice(0, 3).map((w) => '<button class="btn mini" data-dispatch-ws="' + esc(w.path) + '" data-msg-id="' + esc(m.id) + '" type="button">在 ' + esc(w.name) + ' 新开 Chat</button>').join('') + '</div>'
@@ -401,8 +401,9 @@
         if (dBot) {
           const m = state.messages.find((x) => x.id === dBot.getAttribute('data-msg-id'));
           const targetBot = dBot.getAttribute('data-dispatch-bot');
+          const targetServer = dBot.getAttribute('data-dispatch-server') || '';
           if (!m?.text || !targetBot) return;
-          const r = await api.request('wx.dispatchToOrca', { mode: 'bot', targetBot, text: m.text });
+          const r = await api.request('wx.dispatchToOrca', { mode: 'bot', targetBot, targetServer: targetServer || undefined, text: m.text });
           showToast(r?.ok ? '已派发给 ' + targetBot : (r?.error || '派发失败'));
           return;
         }

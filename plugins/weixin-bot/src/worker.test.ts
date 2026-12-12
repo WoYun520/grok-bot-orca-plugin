@@ -8,7 +8,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createMcpHandler, defaultProxyCaller } from './mcp-server.mjs'
 import { renderQrSvgDataUrl } from './qr-svg.mjs'
 import { aesEcbPaddedSize, decryptAesEcb, encryptAesEcb, normalizeInboundMessage, parseAesKey } from './weixin-client.mjs'
-import { isSafeWeixinOpenExtension, registerWorkerHandlers, resolveSafeWeixinDownloadPath } from './worker'
+import { isSafeWeixinOpenExtension, registerWorkerHandlers, resolveOrcaBin, resolveSafeWeixinDownloadPath } from './worker'
 
 test('qr-svg generates valid SVG data URL and AES-128-ECB helpers round-trip cleanly', () => {
   const url = 'https://liteapp.weixin.qq.com/q/7SDNF1?qrcode=abcdef123456'
@@ -56,7 +56,56 @@ test('QR login stores credentials in secrets:own and inbound/outbound messaging 
         orcaCli: async (args) => {
           dispatchedCmds.push(args)
           if (args[0] === 'bot' && args[1] === 'list') {
-            return { ok: true, data: { result: { bots: [{ name: 'Grok bot', purpose: '测试助手' }] } } }
+            return {
+              ok: true,
+              data: {
+                result: {
+                  bots: [
+                    { name: 'Grok bot', specialty: '测试助手' },
+                    { name: 'Remote Bot', specialty: '远程助手', server: { name: 'mac-mini', on: 'mac-mini' } },
+                  ],
+                },
+              },
+            }
+          }
+          if (args[0] === 'bot' && args[1] === 'chats') {
+            return {
+              ok: true,
+              data: {
+                result: {
+                  chats: [
+                    { id: 'chat-closed-1', home: true, closed: true },
+                    { id: 'chat-home-1', home: true, closed: false },
+                  ],
+                },
+              },
+            }
+          }
+          if (args[0] === 'agent' && args[1] === 'send') {
+            return {
+              ok: true,
+              data: {
+                result: {
+                  receipt: { requestId: 'req-wx-1' },
+                },
+              },
+            }
+          }
+          if (args[0] === 'agent' && args[1] === 'wait') {
+            return { ok: true, data: { result: { outcome: 'done' } } }
+          }
+          if (args[0] === 'agent' && args[1] === 'read') {
+            return {
+              ok: true,
+              data: {
+                result: {
+                  entries: [
+                    { kind: 'message', role: 'user', text: '[来自手机微信消息]\n帮我看看今天的 PR' },
+                    { kind: 'message', role: 'assistant', text: 'PR 已检查完毕，全部绿色。' },
+                  ],
+                },
+              },
+            }
           }
           return { ok: true, data: { ok: true } }
         },
@@ -137,9 +186,26 @@ test('QR login stores credentials in secrets:own and inbound/outbound messaging 
     assert.equal(existsSync(downloadedPath), true)
     assert.equal(await readFile(downloadedPath, 'utf8'), 'hello-attachment')
 
-    // Auto-route dispatched handoff to Grok bot
-    await new Promise((r) => setTimeout(r, 50))
-    assert.ok(dispatchedCmds.some((c) => c[0] === 'orchestration' && c.includes('bot:Grok bot')))
+    // Auto-route delivers via bot chats + agent send (no terminal required) and auto-relays final reply
+    await new Promise((r) => setTimeout(r, 80))
+    assert.ok(dispatchedCmds.some((c) => c[0] === 'bot' && c[1] === 'chats' && c.includes('Grok bot')))
+    assert.ok(dispatchedCmds.some((c) => c[0] === 'agent' && c[1] === 'send' && c.includes('orca_session_id:chat-home-1')))
+    assert.ok(dispatchedCmds.some((c) => c[0] === 'agent' && c[1] === 'wait' && c.includes('req-wx-1')))
+    assert.ok(dispatchedCmds.some((c) => c[0] === 'agent' && c[1] === 'read' && c.includes('orca_session_id:chat-home-1')))
+    assert.ok(sentTexts.some((s) => s.text.includes('PR 已检查完毕，全部绿色。')))
+
+    // Manual dispatch to remote paired server bot includes --environment <server>
+    const remoteDisp: any = await worker.request('wx.dispatchToOrca', {
+      mode: 'bot',
+      targetBot: 'Remote Bot',
+      text: '检查远端构建',
+    })
+    assert.equal(remoteDisp.ok, true)
+    assert.ok(
+      dispatchedCmds.some(
+        (c) => c[0] === 'agent' && c[1] === 'send' && c.includes('--environment') && c.includes('mac-mini'),
+      ),
+    )
 
     // 3. Outbound send passes contextToken
     const sendRes: any = await worker.request('wx.send', { text: '收到，已经处理完了' })
@@ -200,4 +266,19 @@ test('security boundaries: download path confines to ~/Downloads/Weixin and open
   } finally {
     await rm(dlDir, { recursive: true, force: true })
   }
+})
+
+test('resolveOrcaBin finds resources/bin/orca.exe on Windows instead of colliding with Orca.exe', () => {
+  const cwdBin = join('C:\\Users\\me\\AppData\\Local\\Programs\\orca', 'resources', 'bin', 'orca.exe')
+  const foundCwd = resolveOrcaBin(
+    'win32',
+    { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
+    'C:\\Users\\me\\AppData\\Local\\Programs\\orca',
+    'C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe',
+    (p) => p === cwdBin,
+  )
+  assert.equal(foundCwd, cwdBin)
+
+  const fallbackWin = resolveOrcaBin('win32', {}, 'C:\\orca', 'C:\\orca\\Orca.exe', () => false)
+  assert.equal(fallbackWin, 'orca.exe')
 })

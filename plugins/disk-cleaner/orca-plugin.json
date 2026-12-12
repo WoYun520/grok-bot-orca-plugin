@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "disk-cleaner",
   "name": "空间清理台",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "安全、直观的本机存储空间扫描与清理工具：三档安全分级（纯缓存 / 建议确认 / 大文件 Top 40）、默认移入废纸篓防误删、Finder 一键定位、状态栏剩余空间监控，以及内置 disk-cleaner MCP 服务器。",
   "author": {
     "name": "WoYun520",
